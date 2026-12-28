@@ -87,4 +87,4 @@ python3 benchmark/run/paired.py --condition control:none --condition hog80:cpu-l
 
 ## License
 
-`src/guest/tempo_steal.c` and `kernel/sched-deadline/` are GPL-2.0, see `LICENSES/GPL-2.0.txt`.
+`src/guest/tempo_steal.c` is GPL-2.0, see `LICENSES/GPL-2.0.txt`.
