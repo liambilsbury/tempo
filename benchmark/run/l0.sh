@@ -3,7 +3,7 @@ usage() {
     cat <<'EOF2'
 usage: benchmark/run/l0.sh --pin CPUS --outdir DIR [--label NAME] [--frames N] [--period-ns N]
            [--slopes N] [--acts N] [--sched P] [--prio N] [--timeout S] [--reconstruct M] [--tier N]
-           [--modes N] [--alpha X] [--adapt M] [--block N] [--block-ns N]
+           [--modes N] [--alpha X] [--imprecise M] [--block N] [--block-ns N]
 env: TEMPO_L0_BIN
 EOF2
 }
@@ -13,7 +13,7 @@ ROOT="$PWD"
 
 LABEL=unlabelled FRAMES=2000 PERIOD=1000000 SLOPES=800 ACTS=200 SCHED=fifo PRIO=80
 PIN="" OUTDIR="" TIMEOUT=0
-RECONSTRUCT=dense TIER=0 MODES=0 ALPHA=1.0 ADAPT=off BLOCK=16 BLOCKNS=0
+RECONSTRUCT=dense TIER=0 MODES=0 ALPHA=1.0 IMPRECISE=off BLOCK=16 BLOCKNS=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --label) LABEL="$2"; shift 2;;
@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
         --tier) TIER="$2"; shift 2;;
         --modes) MODES="$2"; shift 2;;
         --alpha) ALPHA="$2"; shift 2;;
-        --adapt) ADAPT="$2"; shift 2;;
+        --imprecise) IMPRECISE="$2"; shift 2;;
         --block) BLOCK="$2"; shift 2;;
         --block-ns) BLOCKNS="$2"; shift 2;;
         -h|--help) usage; exit 0;;
@@ -91,7 +91,7 @@ start actuator "${P[2]}" --stage actuator "${COMMON[@]}" --slopes "$SLOPES" --ac
     --sched "$SCHED" --prio "$PRIO"
 start compute "${P[1]}" --stage compute "${COMMON[@]}" --slopes "$SLOPES" --acts "$ACTS" \
     --sched "$SCHED" --prio "$PRIO" --reconstruct "$RECONSTRUCT" --tier "$TIER" --modes "$MODES" \
-    --alpha "$ALPHA" --adapt "$ADAPT" --block "$BLOCK" --block-ns "$BLOCKNS"
+    --alpha "$ALPHA" --imprecise "$IMPRECISE" --block "$BLOCK" --block-ns "$BLOCKNS"
 start detector - --stage detector "${COMMON[@]}" --sched "$SCHED" --prio "$PRIO"
 start sensor "${P[0]}" --stage sensor "${COMMON[@]}" --slopes "$SLOPES" --acts "$ACTS" \
     --sched "$SCHED" --prio "$PRIO" --trigger timer --irq-dev /dev/ttyS1
@@ -150,7 +150,7 @@ SZ=0; [ -f "$OUTDIR/telemetry.bin" ] && SZ=$(stat -c %s "$OUTDIR/telemetry.bin")
     grep -h 'OBS clock_pair_' "$LOGS/sensor.log" 2>/dev/null | sed 's/OBS //'
     echo "recon=$RECONSTRUCT"
     echo "tier=$TIER"
-    echo "adapt=$ADAPT"
+    echo "imprecise=$IMPRECISE"
     echo "block=$BLOCK"
     echo "blockns=$BLOCKNS"
     echo "level=host"

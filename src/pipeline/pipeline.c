@@ -54,7 +54,7 @@ struct opt {
     int tier;
     double alpha;
     long stim;
-    const char *adapt;
+    const char *imprecise;
     long block;
     long block_ns;
     long gap_threshold_ns;
@@ -359,14 +359,14 @@ static int stage_compute(const struct opt *o)
 
     struct reconstruct_budget bud;
     memset(&bud, 0, sizeof(bud));
-    const int watching = strcmp(o->adapt, "off") != 0;
-    const int feedback = strcmp(o->adapt, "feedback") == 0;
+    const int watching = strcmp(o->imprecise, "off") != 0;
+    const int feedback = strcmp(o->imprecise, "feedback") == 0;
     long shed_frames = 0;
-    const int learned = strcmp(o->adapt, "enforce-rs") == 0;
+    const int learned = strcmp(o->imprecise, "enforce-rs") == 0;
     static struct rs rs;
     IMAGE s2;
     rs_init(&rs);
-    bud.enforce = strcmp(o->adapt, "enforce") == 0 || learned;
+    bud.enforce = strcmp(o->imprecise, "enforce") == 0 || learned;
     bud.block = o->block;
     bud.first_block_ns = (uint64_t)o->block_ns;
     bud.threshold_ns = (uint64_t)o->gap_threshold_ns;
@@ -376,10 +376,10 @@ static int stage_compute(const struct opt *o)
         if (reconstruct_init(&rec, o->slopes, o->acts, o->modes, o->alpha) != 0)
             die("reconstruct_init");
         printf("OBS recon=modal\nOBS modes=%ld\nOBS tier=%d\nOBS tier_modes=%ld\n"
-               "OBS alpha=%.3f\nOBS macs=%ld\nOBS adapt=%s\nOBS block=%ld\n"
+               "OBS alpha=%.3f\nOBS macs=%ld\nOBS imprecise=%s\nOBS block=%ld\n"
                "OBS block_ns=%ld\nOBS gap_threshold_ns=%ld\nOBS reserve_ns=%ld\n",
                rec.modes, o->tier, reconstruct_tier_modes(&rec, o->tier), o->alpha,
-               reconstruct_tier_macs(&rec, o->tier), o->adapt, o->block, o->block_ns,
+               reconstruct_tier_macs(&rec, o->tier), o->imprecise, o->block, o->block_ns,
                o->gap_threshold_ns, reserve);
     } else {
         mat = aligned_alloc(64, (size_t)o->acts * (size_t)o->slopes * sizeof(float));
@@ -730,7 +730,7 @@ static void usage(void)
             "                [--cpu N] [--sched other|fifo|deadline] [--prio N]\n"
             "                [--runtime-ns N] [--out PATH]\n"
             "                [--reconstruct dense|modal] [--modes N] [--tier N] [--alpha F]\n"
-            "                [--stim N] [--adapt off|observe|enforce|feedback|enforce-rs] [--block N]\n"
+            "                [--stim N] [--imprecise off|observe|enforce|feedback|enforce-rs] [--block N]\n"
             "                [--block-ns N] [--gap-threshold-ns N] [--reserve-ns N]\n"
             "                [--curve] [--trigger timer|irq] [--irq-dev PATH]\n");
     exit(2);
@@ -745,7 +745,7 @@ int main(int argc, char **argv)
         .cpu = -1, .policy = "other", .prio = 80, .runtime_ns = 0,
         .reconstruct = "dense", .modes = 0, .tier = 0, .alpha = RECONSTRUCT_ALPHA_DEFAULT,
         .stim = RECONSTRUCT_STIM_PERIOD,
-        .adapt = "off", .block = 16, .block_ns = 0, .gap_threshold_ns = 2000, .reserve_ns = 0,
+        .imprecise = "off", .block = 16, .block_ns = 0, .gap_threshold_ns = 2000, .reserve_ns = 0,
         .curve = 0,
         .trigger = "timer", .irq_dev = NULL,
     };
@@ -770,7 +770,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tier")) { NEED(); o.tier = atoi(v); }
         else if (!strcmp(a, "--alpha")) { NEED(); o.alpha = atof(v); }
         else if (!strcmp(a, "--stim")) { NEED(); o.stim = atol(v); }
-        else if (!strcmp(a, "--adapt")) { NEED(); o.adapt = v; }
+        else if (!strcmp(a, "--imprecise")) { NEED(); o.imprecise = v; }
         else if (!strcmp(a, "--block")) { NEED(); o.block = atol(v); }
         else if (!strcmp(a, "--block-ns")) { NEED(); o.block_ns = atol(v); }
         else if (!strcmp(a, "--gap-threshold-ns")) { NEED(); o.gap_threshold_ns = atol(v); }
@@ -799,21 +799,21 @@ int main(int argc, char **argv)
         fprintf(stderr, "pipeline: --stim %ld <= 0\n", o.stim);
         exit(2);
     }
-    if (strcmp(o.adapt, "off") && strcmp(o.adapt, "observe") && strcmp(o.adapt, "enforce")
-        && strcmp(o.adapt, "feedback") && strcmp(o.adapt, "enforce-rs")) {
-        fprintf(stderr, "pipeline: unknown --adapt '%s'\n", o.adapt);
+    if (strcmp(o.imprecise, "off") && strcmp(o.imprecise, "observe") && strcmp(o.imprecise, "enforce")
+        && strcmp(o.imprecise, "feedback") && strcmp(o.imprecise, "enforce-rs")) {
+        fprintf(stderr, "pipeline: unknown --imprecise '%s'\n", o.imprecise);
         exit(2);
     }
     if (o.block < 1) {
         fprintf(stderr, "pipeline: --block %ld < 1\n", o.block);
         exit(2);
     }
-    if (strcmp(o.adapt, "off") && o.block_ns <= 0) {
-        fprintf(stderr, "pipeline: --adapt %s needs --block-ns\n", o.adapt);
+    if (strcmp(o.imprecise, "off") && o.block_ns <= 0) {
+        fprintf(stderr, "pipeline: --imprecise %s needs --block-ns\n", o.imprecise);
         exit(2);
     }
-    if (strcmp(o.adapt, "off") && strcmp(o.reconstruct, "modal")) {
-        fprintf(stderr, "pipeline: --adapt %s needs --reconstruct modal\n", o.adapt);
+    if (strcmp(o.imprecise, "off") && strcmp(o.reconstruct, "modal")) {
+        fprintf(stderr, "pipeline: --imprecise %s needs --reconstruct modal\n", o.imprecise);
         exit(2);
     }
     if (strcmp(o.trigger, "timer") && strcmp(o.trigger, "irq")) {

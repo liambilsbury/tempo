@@ -25,7 +25,7 @@ RECONSTRUCT="$(kv reconstruct)";        : "${RECONSTRUCT:=dense}"
 TIER="$(kv tier)";          : "${TIER:=0}"
 MODES="$(kv modes)";        : "${MODES:=0}"
 ALPHA="$(kv alpha)";        : "${ALPHA:=1.0}"
-ADAPT="$(kv adapt)";        : "${ADAPT:=off}"
+IMPRECISE="$(kv imprecise)"; : "${IMPRECISE:=off}"
 BLOCK="$(kv block)";        : "${BLOCK:=16}"
 BLOCKNS="$(kv blockns)";    : "${BLOCKNS:=0}"
 TRIGGER="$(kv trigger)";    : "${TRIGGER:=timer}"
@@ -34,7 +34,7 @@ IRQDEV="$(kv irqdev)";      : "${IRQDEV:=/dev/ttyS1}"
 export MILK_SHM_DIR=/tmp/shm
 
 echo "TEMPO-L2 start label=$LABEL frames=$FRAMES period=$PERIOD sched=$SCHED cpus=$CPUS"
-echo "TEMPO-L2 recon=$RECONSTRUCT tier=$TIER modes=$MODES alpha=$ALPHA adapt=$ADAPT block=$BLOCK blockns=$BLOCKNS"
+echo "TEMPO-L2 recon=$RECONSTRUCT tier=$TIER modes=$MODES alpha=$ALPHA imprecise=$IMPRECISE block=$BLOCK blockns=$BLOCKNS"
 echo "TEMPO-L2 trigger=$TRIGGER irqdev=$IRQDEV"
 echo "TEMPO-L2 kernel=$(uname -r)"
 echo "TEMPO-L2 cmdline=$(cat /proc/cmdline)"
@@ -101,7 +101,7 @@ fi
 /bin/pipeline --stage compute --tag l2 --frames "$FRAMES" --period-ns "$PERIOD" \
     --slopes "$SLOPES" --acts "$ACTS" --sched "$SCHED" --prio "$PRIO" \
     --reconstruct "$RECONSTRUCT" --tier "$TIER" --modes "$MODES" --alpha "$ALPHA" \
-    --adapt "$ADAPT" --block "$BLOCK" --block-ns "$BLOCKNS" \
+    --imprecise "$IMPRECISE" --block "$BLOCK" --block-ns "$BLOCKNS" \
     $(pin 1) > /tmp/compute.log 2>&1 &
 /bin/pipeline --stage detector --tag l2 --frames "$FRAMES" --period-ns "$PERIOD" \
     --sched "$SCHED" --prio "$PRIO" > /tmp/detector.log 2>&1 &
@@ -152,7 +152,7 @@ if [ -b /dev/vda ]; then
         grep -h 'OBS clock_pair_' /tmp/sensor.log 2>/dev/null | sed 's/OBS //'
         echo "recon=$RECONSTRUCT"
         echo "tier=$TIER"
-        echo "adapt=$ADAPT"
+        echo "imprecise=$IMPRECISE"
         echo "block=$BLOCK"
         echo "blockns=$BLOCKNS"
         echo "bytes=$SZ"

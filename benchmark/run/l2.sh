@@ -4,7 +4,7 @@ usage() {
 usage: benchmark/run/l2.sh [--label NAME] [--frames N] [--period-ns N] [--slopes N] [--acts N]
            [--sched P] [--prio N] [--vcpus N] [--mem MB] [--pin CPUS] [--kernel PATH]
            [--guest-args S] [--outdir DIR] [--timeout S] [--trigger timer|irq] [--reconstruct M]
-           [--tier N] [--modes N] [--alpha X] [--quality N] [--adapt M] [--block N] [--block-ns N]
+           [--tier N] [--modes N] [--alpha X] [--quality N] [--imprecise M] [--block N] [--block-ns N]
 EOF2
 }
 set -euo pipefail
@@ -14,7 +14,7 @@ ROOT="$PWD"
 
 LABEL=unlabelled FRAMES=2000 PERIOD=1000000 SLOPES=800 ACTS=200 SCHED=fifo PRIO=80
 VCPUS=4 MEM=1024 PIN="" KERNEL="" GUEST_ARGS="" OUTDIR="" TIMEOUT=0
-RECONSTRUCT=dense TIER=0 MODES=0 ALPHA=1.0 QUALITY=0 ADAPT=off BLOCK=16 BLOCKNS=0
+RECONSTRUCT=dense TIER=0 MODES=0 ALPHA=1.0 QUALITY=0 IMPRECISE=off BLOCK=16 BLOCKNS=0
 TRIGGER=timer
 
 while [ $# -gt 0 ]; do
@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
         --modes) MODES="$2"; shift 2;;
         --alpha) ALPHA="$2"; shift 2;;
         --quality) QUALITY="$2"; shift 2;;
-        --adapt) ADAPT="$2"; shift 2;;
+        --imprecise) IMPRECISE="$2"; shift 2;;
         --block) BLOCK="$2"; shift 2;;
         --block-ns) BLOCKNS="$2"; shift 2;;
         --trigger) TRIGGER="$2"; shift 2;;
@@ -110,7 +110,7 @@ APPEND="console=ttyS0 panic=1 quiet"
 APPEND="$APPEND tempo.frames=$FRAMES tempo.period=$PERIOD tempo.slopes=$SLOPES tempo.acts=$ACTS"
 APPEND="$APPEND tempo.sched=$SCHED tempo.prio=$PRIO tempo.label=$LABEL"
 APPEND="$APPEND tempo.reconstruct=$RECONSTRUCT tempo.tier=$TIER tempo.modes=$MODES tempo.alpha=$ALPHA"
-APPEND="$APPEND tempo.adapt=$ADAPT tempo.block=$BLOCK tempo.blockns=$BLOCKNS"
+APPEND="$APPEND tempo.imprecise=$IMPRECISE tempo.block=$BLOCK tempo.blockns=$BLOCKNS"
 [ "$QUALITY" != 0 ] && APPEND="$APPEND tempo.quality=$QUALITY"
 [ "$VCPUS" -ge 4 ] && APPEND="$APPEND tempo.cpus=1"
 TRIGSOCK="$OUTDIR/irq_trigger.sock"

@@ -6,7 +6,7 @@ usage: benchmark/run/experiment.sh --label NAME [--inject MODE] [--rate-hz N] [-
            [--sched P] [--kernel PATH] [--guest-args S]
 env: TEMPO_NO_PROBE TEMPO_NO_EXIT_PROBE TEMPO_CHECK_DEDICATED TEMPO_TRIGGER TEMPO_LEVEL TEMPO_LATE_RANGE
      TEMPO_SETTLE_S TEMPO_SETTLE_LOAD TEMPO_SLOT_US TEMPO_KERNEL TEMPO_GUEST_ARGS TEMPO_RECONSTRUCT
-     TEMPO_TIER TEMPO_ADAPT TEMPO_BLOCK TEMPO_BLOCK_NS
+     TEMPO_TIER TEMPO_IMPRECISE TEMPO_BLOCK TEMPO_BLOCK_NS
 EOF2
 }
 set -uo pipefail
@@ -24,7 +24,7 @@ KERNEL="${TEMPO_KERNEL:-$KERNEL}"
 GUEST_ARGS="${TEMPO_GUEST_ARGS:-$GUEST_ARGS}"
 RECONSTRUCT="${TEMPO_RECONSTRUCT:-dense}"
 TIER="${TEMPO_TIER:-0}"
-ADAPT="${TEMPO_ADAPT:-off}"
+IMPRECISE="${TEMPO_IMPRECISE:-off}"
 BLOCK="${TEMPO_BLOCK:-16}"
 BLOCK_NS="${TEMPO_BLOCK_NS:-0}"
 SLOT_US="${TEMPO_SLOT_US:-1000}"
@@ -111,7 +111,7 @@ RUN_S=$(( FRAMES * PERIOD / 1000000000 + 1 ))
 [ "$INJECT_S" -gt 0 ] && RUN_S="$INJECT_S"
 
 echo "experiment: $LABEL  inject=$INJECT pin=$PIN frames=$FRAMES loop=~${RUN_S}s probe=$([ "$NO_PROBE" = 1 ] && echo off || echo on)"
-echo "experiment: recon=$RECONSTRUCT tier=$TIER adapt=$ADAPT block=$BLOCK block_ns=$BLOCK_NS slot_us=$SLOT_US"
+echo "experiment: recon=$RECONSTRUCT tier=$TIER imprecise=$IMPRECISE block=$BLOCK block_ns=$BLOCK_NS slot_us=$SLOT_US"
 
 BPFTRACE_BIN="$(command -v bpftrace || echo /usr/bin/bpftrace)"
 IPIPROBE_CMD="$BPFTRACE_BIN benchmark/probes/ipi_origin.bt -o $OUT/l1-events.txt"
@@ -146,7 +146,7 @@ if [ "$LEVEL" = host ]; then
 bash benchmark/run/l0.sh --label "$LABEL" --frames "$FRAMES" --period-ns "$PERIOD" \
       --sched "$SCHED" --pin "$PIN" --outdir "$OUT/l2" \
       --slopes "$SLOPES" --acts "$ACTS" \
-      --reconstruct "$RECONSTRUCT" --tier "$TIER" --adapt "$ADAPT" --block "$BLOCK" --block-ns "$BLOCK_NS" \
+      --reconstruct "$RECONSTRUCT" --tier "$TIER" --imprecise "$IMPRECISE" --block "$BLOCK" --block-ns "$BLOCK_NS" \
       >"$OUT/l0-run.log" 2>&1 &
 L2PID=$!
 READY=0
@@ -172,7 +172,7 @@ else
 ( bash benchmark/run/l2.sh --label "$LABEL" --frames "$FRAMES" --period-ns "$PERIOD" \
       --vcpus "$VCPUS" --sched "$SCHED" --pin "$PIN" --outdir "$OUT/l2" \
       --slopes "$SLOPES" --acts "$ACTS" \
-      --reconstruct "$RECONSTRUCT" --tier "$TIER" --adapt "$ADAPT" --block "$BLOCK" --block-ns "$BLOCK_NS" \
+      --reconstruct "$RECONSTRUCT" --tier "$TIER" --imprecise "$IMPRECISE" --block "$BLOCK" --block-ns "$BLOCK_NS" \
       --trigger "$TRIGGER" \
       ${KERNEL:+--kernel "$KERNEL"} ${GUEST_ARGS:+--guest-args "$GUEST_ARGS"} \
       >"$OUT/l2-run.log" 2>&1 ) &

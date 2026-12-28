@@ -42,7 +42,7 @@ def main():
     h = read_header(Path(args.outdir) / "l2" / "header.txt")
     frames = read_frames(Path(args.outdir) / "l2" / "telemetry.bin")
     frac = exceeded_fraction(frames, args.floor_modes, args.period_ns)
-    print(f"block={h.get('block', '-')} recon={h.get('recon', '-')} adapt={h.get('adapt', '-')}")
+    print(f"block={h.get('block', '-')} recon={h.get('recon', '-')} imprecise={h.get('imprecise', h.get('adapt', '-'))}")
     print(f"exceeded_budget_frac={frac}")
     return 0 if frac is not None else 1
 

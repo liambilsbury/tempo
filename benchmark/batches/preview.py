@@ -8,8 +8,8 @@ INJECT_S = 8
 NAME = {"l0": "pc-pv0", "l1": "pc-pv1", "l2": "pcn-pv2"}
 DUTIES = {"l1": (35, 44, 50), "l2": (2, 10, 30)}
 ARMS = ("fixed-hi-probe", "adaptive", "adaptive-rs", "fixed-lo")
-ARM_ENV = {"fixed-hi-probe": "TEMPO_TIER=0,TEMPO_ADAPT=observe", "adaptive": "TEMPO_TIER=0,TEMPO_ADAPT=enforce",
-           "adaptive-rs": "TEMPO_TIER=0,TEMPO_ADAPT=enforce-rs", "fixed-lo": "TEMPO_TIER=3,TEMPO_ADAPT=off"}
+ARM_ENV = {"fixed-hi-probe": "TEMPO_TIER=0,TEMPO_IMPRECISE=observe", "adaptive": "TEMPO_TIER=0,TEMPO_IMPRECISE=enforce",
+           "adaptive-rs": "TEMPO_TIER=0,TEMPO_IMPRECISE=enforce-rs", "fixed-lo": "TEMPO_TIER=3,TEMPO_IMPRECISE=off"}
 CLASSES = (("wake", "wake", 5000), ("tlb", "tlb", 2000), ("tlbq", "tlbq", 500), ("cache", "cache", 0))
 L0_DUTY = 44
 RT_DUTY = 44

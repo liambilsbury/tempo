@@ -1,6 +1,6 @@
 # Tempo
 
-Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. It also includes an imprecise-computation scheduler that reduces deadline misses under CPU load.
+Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. It also includes an [imprecise-computation scheduler](src/pipeline/) that reduces deadline misses under CPU load.
 
 The control loop runs at 1 kHz. Four processes (sensor, compute, actuator, and telemetry) pass each frame through [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory. A frame misses its deadline when the actuator receives it more than one period after the sensor timestamp.
 
@@ -26,7 +26,7 @@ Tempo can run the loop as an [Android app](src/android/app/) on a VM booted with
 
 Steal time matched vCPU run_delay (median ratio 1.00). However, run_delay accounted for a median of 60% of the guest runtime lost to the hypervisor, leaving about 40% unaccounted for.
 
-<img src="figures/adapt.png" width="640" alt="Deadline misses and control accuracy per round, 100% and the imprecise-computation scheduler">
+<img src="figures/imprecise-computation.png" width="640" alt="Deadline misses and control accuracy per round, 100% and the imprecise-computation scheduler">
 
 **Figure 2.** Deadline misses and control accuracy under CPU load.
 
@@ -35,7 +35,7 @@ Steal time matched vCPU run_delay (median ratio 1.00). However, run_delay accoun
 
 The scheduler uses imprecise computation and relies on the execution time of the loop instead of steal time. With a fixed margin of T/10, it reduced deadline misses by about a factor of 4.5 (16 of 16 rounds, p = 3.1e-05), at a small cost in control accuracy (median relative command error 0.0071).
 
-Figures 1 and 2 were measured on an Intel Core i9-13950HX.
+Figures 1 and 2 were measured on an Intel Core i9-13950HX with the `steal-gap` and `imprecise-computation` batches of [nested.sh](benchmark/batches/nested.sh).
 
 <img src="figures/levels.png" width="640" alt="p99.9 latency and steal time against control for IPIs, TLB shootdowns, cache pressure and CPU load at L0, L1 and L2">
 
@@ -78,6 +78,12 @@ make android-app NDK=... SDK=...  # -> build/android/tempo-loop.apk
 benchmark/run/experiment.sh --label control --inject none --pin 8,9,10,11  # -> results/experiments/control/
 python3 benchmark/run/paired.py --condition control:none --condition hog80:cpu-load:80 --out rounds.json  # -> rounds.json
 ```
+
+## References
+
+- J. W. S. Liu et al., "Imprecise computations," Proc. IEEE, 1994.
+- Z. Deng et al., "[Interference-free operating system: A 6 years' experience in mitigating cross-core interference in Linux](https://arxiv.org/abs/2412.18104)," RTSS, 2024.
+- Z. Zhou et al., "[Towards deterministic sub-0.5 us response on Linux through interrupt isolation](https://arxiv.org/abs/2509.03855)," 2025.
 
 ## License
 
