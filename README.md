@@ -1,6 +1,6 @@
 # Tempo
 
-Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. It also includes an [imprecise-computation scheduler](src/pipeline/) that reduces deadline misses under CPU load.
+Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. In a nested KVM guest, steal time failed to account for about 40% of the lost runtime. An [imprecise-computation scheduler](src/pipeline/) that relies on the execution time of the loop instead reduced deadline misses by about a factor of 4.5 under CPU load, at a small cost in control accuracy.
 
 The control loop runs at 1 kHz. Four processes (sensor, compute, actuator, and telemetry) pass each frame through [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory. A frame misses its deadline when the actuator receives it more than one period after the sensor timestamp.
 
@@ -28,7 +28,7 @@ Steal time matched vCPU run_delay (median ratio 1.00). However, run_delay accoun
 
 <img src="figures/imprecise-computation.png" width="640" alt="Deadline misses and control accuracy per round, 100% and the imprecise-computation scheduler">
 
-**Figure 2.** Deadline misses and control accuracy under CPU load.
+**Figure 2.** Deadline misses and control accuracy in a nested KVM guest under CPU load.
 
 - (a) Deadline miss ratio per round, at full precision (100%) and with the scheduler.
 - (b) Relative command error per round.
@@ -56,7 +56,9 @@ The CPU load had a duty cycle of 44% (10% at L2).
 | Deadline misses, fixed margin / 100% | 0 (6/6, p = 0.031) | 0.92 (6/6, p = 0.031) |
 | p99.9, PREEMPT_RT / non-RT guest kernel (100%, 44%) | 1.04 (1/6, p = 0.22) | n/a |
 
-"6/6" means the ratio was below 1 in 6 of 6 rounds. At L2 with a 30% duty cycle, the fixed margin only reduced deadline misses to 0.92 of the baseline, while a margin learned from earlier frames reduced them to 0.05.
+"6/6" means the ratio was below 1 in 6 of 6 rounds.
+
+Figure 4 tests the scheduler on a different machine from Figure 2, with the fixed margin and with a margin learned from earlier frames. At L2 with a 30% duty cycle, the fixed margin only reduced deadline misses to 0.92 of the baseline, while the learned margin reduced them to 0.05.
 
 Figures 3 and 4 were measured on an AMD Ryzen 9 9950X with L0 kernel `7.3.3-1-cachyos`.
 <!-- results-section end -->
