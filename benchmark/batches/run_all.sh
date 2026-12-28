@@ -45,7 +45,7 @@ else
 fi
 planned() { [[ " ${PLAN[*]} " == *" $1 "* ]]; }
 preview_planned() { planned preview-l0 || planned preview-l1 || planned preview-l2; }
-# END_MARGIN_S: seconds reserved before --end-by for copy-home, scoring and restore
+# seconds reserved before --end-by for copy-home, scoring and restore
 END_EPOCH=0; END_MARGIN_S=1200; DRY_SPENT=0
 if [ -n "$END_BY" ]; then
     [[ "$END_BY" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "run_batches: --end-by '$END_BY' not HH:MM" >&2; exit 2; }
