@@ -1,6 +1,8 @@
 # Tempo
 
-Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. In a nested KVM guest, steal time failed to account for about 40% of the lost runtime. An [imprecise-computation scheduler](src/pipeline/) that relies on the execution time of the loop instead reduced deadline misses by about a factor of 4.5 under CPU load, at a small cost in control accuracy.
+Tempo runs a real-time control loop in a KVM guest and measures how much of the runtime lost to the hypervisor is visible to the guest. In a nested guest, steal time failed to account for about 40% of that loss.
+
+Losing runtime can cause the loop to miss its deadlines. To reduce these misses, Tempo's [imprecise-computation scheduler](src/pipeline/) lowers the precision of a frame when it might miss its deadline. Since steal time does not show all of the lost runtime, the scheduler relies on the execution time of the loop instead. Under CPU load, it reduced deadline misses by about a factor of 4.5, at a small cost in control accuracy.
 
 The control loop runs at 1 kHz. Four processes (sensor, compute, actuator, and telemetry) pass each frame through [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory. A frame misses its deadline when the actuator receives it more than one period after the sensor timestamp.
 
