@@ -1,14 +1,14 @@
 # Tempo
 
-Tempo measures how much of the CPU time used by a hypervisor a real-time guest can observe.
+Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. It also includes an imprecise-computation scheduler that reduces deadline misses under CPU load.
 
-The loop is a four-stage pipeline of processes (sensor, compute, actuator, telemetry) which passes frames over [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory at a fixed period T. A frame that does not finish the pipeline within T of the sensor stage is considered "a miss".
+The control loop runs at 1 kHz. Four processes (sensor, compute, actuator, and telemetry) pass each frame through [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory. A frame misses its deadline when the actuator receives it more than 1 ms after the sensor timestamp.
 
-### How it measures
+### How measurements are done
 
-Tempo runs a control loop in a nested KVM guest (L2) while injecting IPIs, TLB shootdowns, cache pressure, and CPU load from the hypervisor (L0), with a guest (L1) and L0 for comparison. Conditions are compared as ratios against a control.
+The loop runs on the host (L0), in a KVM guest (L1), or in a nested KVM guest (L2). An injector adds IPIs, TLB shootdowns, cache pressure, or CPU load from L0, or from L1 when the loop is nested. Each condition is compared with a control run.
 
-Each run records the guest's steal time (`/proc/stat`, or ns from `tempo_steal`) and the IPIs and VM exits counted on L0.
+Each run records the guest's steal time (`/proc/stat`, or in ns from `tempo_steal`) and the IPIs and VM exits counted at the injecting level.
 
 ### On Android
 
@@ -17,32 +17,34 @@ Tempo can run the loop as an [Android app](src/android/app/) on a VM booted with
 <!-- results-section begin -->
 ## Results
 
-<img src="figures/steal.png" width="640" alt="Steal time against run_delay, and run_delay against CPU time used by the hypervisor, per round">
+<img src="figures/steal.png" width="640" alt="Steal time against run_delay, and run_delay against the guest runtime lost, per round">
 
-**Figure 1.** Steal time in a nested KVM guest while injecting IPIs, TLB shootdowns, and CPU load.
+**Figure 1.** Steal time in a nested KVM guest under IPIs, TLB shootdowns, and CPU load.
 
 - (a) Steal time / vCPU run_delay.
-- (b) vCPU run_delay / CPU time used by the hypervisor.
+- (b) vCPU run_delay / guest runtime lost to the hypervisor.
 
-Steal time tracks vCPU run_delay (a, median 1.00), but run_delay covers a median 60% of the CPU time used by the hypervisor (b). So steal time failed to account for about 40% of the CPU time used by the hypervisor.
+Steal time matched vCPU run_delay (median ratio 1.00). However, run_delay accounted for a median of 60% of the guest runtime lost to the hypervisor, leaving about 40% unaccounted for.
 
 <img src="figures/adapt.png" width="640" alt="Deadline misses and control accuracy per round, 100% and the imprecise-computation scheduler">
 
 **Figure 2.** Deadline misses and control accuracy under CPU load.
 
-- (a) Deadline miss ratio per round, 100% and the imprecise-computation scheduler.
+- (a) Deadline miss ratio per round, at full precision (100%) and with the scheduler.
 - (b) Relative command error per round.
 
-The imprecise-computation scheduler relies on the loop's execution time instead of steal time. It reduced deadline misses by about a factor of 4.5 (16/16, p = 3.1e-05), at a small cost in control accuracy (median relative command error 0.0071).
+The scheduler uses imprecise computation and relies on the execution time of the loop instead of steal time. With a fixed margin of T/10, it reduced deadline misses by about a factor of 4.5 (16 of 16 rounds, p = 3.1e-05), at a small cost in control accuracy (median relative command error 0.0071).
+
+Figures 1 and 2 were measured on an Intel Core i9-13950HX.
 
 <img src="figures/levels.png" width="640" alt="p99.9 latency and steal time against control for IPIs, TLB shootdowns, cache pressure and CPU load at L0, L1 and L2">
 
-**Figure 3.** Interference at L0, L1 and L2 while injecting IPIs, TLB shootdowns, cache pressure, and CPU load.
+**Figure 3.** Interference at L0, L1, and L2.
 
 - (a) p99.9 latency / control.
 - (b) Steal time above control.
 
-CPU load at 44% duty cycle, 10% at L2. AMD Ryzen 9 9950X, L0 kernel `7.3.3-1-cachyos`, commit `35d9d3a`.
+The CPU load had a duty cycle of 44% (10% at L2).
 
 <img src="figures/misses.png" width="640" alt="Deadline miss ratio against the duty cycle of the CPU load for each policy at L1 and L2">
 
@@ -53,6 +55,10 @@ CPU load at 44% duty cycle, 10% at L2. AMD Ryzen 9 9950X, L0 kernel `7.3.3-1-cac
 | Deadline misses, measured margin / 100% | 0 (6/6, p = 0.031) | 0.05 (6/6, p = 0.031) |
 | Deadline misses, fixed margin / 100% | 0 (6/6, p = 0.031) | 0.92 (6/6, p = 0.031) |
 | p99.9, PREEMPT_RT / non-RT guest kernel (100%, 44%) | 1.04 (1/6, p = 0.22) | n/a |
+
+"6/6" means the ratio was below 1 in 6 of 6 rounds. At L2 with a 30% duty cycle, the fixed margin only reduced deadline misses to 0.92 of the baseline, while a margin learned from earlier frames reduced them to 0.05.
+
+Figures 3 and 4 were measured on an AMD Ryzen 9 9950X with L0 kernel `7.3.3-1-cachyos`.
 <!-- results-section end -->
 
 ## Build
