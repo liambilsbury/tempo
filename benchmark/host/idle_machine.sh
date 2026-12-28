@@ -244,7 +244,7 @@ finish() {
     exit "$rc"
 }
 run_alive() {
-    [ -d "/proc/$1" ] && [[ "$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)" == *benchmark/batches/run_all.sh*--foreground* ]]
+    [ -d "/proc/$1" ] && [[ "$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)" == *benchmark/*/run_all.sh*--foreground* ]]
 }
 nap() { sleep "$POLL" & wait $!; }
 watch_run() {

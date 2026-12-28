@@ -5,7 +5,7 @@ cd "$(dirname "$SELF")/../.." || exit
 ROOT="$PWD"
 . benchmark/host/settings.conf
 
-USAGE='bash benchmark/batches/run_all.sh [--dry-run] [--one-round | --remeasure] [--no-idle] [--foreground] [--detach] [--end-by HH:MM] [--only r1,r2,r3-single,r3-nested,r4,levels,levels2,r4b,r5,r6,r7,rhizo,rhizo-nogpu,rhizo-drift,rhizo-drift-nogpu,rhizo-headroom,preview]
+USAGE='bash benchmark/batches/run_all.sh [--dry-run] [--one-round | --remeasure] [--no-idle] [--foreground] [--detach] [--end-by HH:MM] [--only rhizo,rhizo-nogpu,rhizo-drift,rhizo-drift-nogpu,rhizo-headroom,preview]
 bash benchmark/batches/run_all.sh --stop [<summary dir>]
 bash benchmark/batches/run_all.sh --check'
 usage() { echo "$USAGE" >&2; exit 2; }
@@ -31,39 +31,19 @@ done
 [ "$REMEASURE" = 1 ] && [ "$ONE_ROUND" = 1 ] && { echo "run_batches: --remeasure with --one-round" >&2; usage; }
 if [ "$ONE_ROUND" = 1 ] || [ "$REMEASURE" = 1 ]; then CODECHECK=0; else CODECHECK=1; fi
 ATTACH=0; [ "$ONE_ROUND" = 1 ] && [ "$DETACH" = 0 ] && [ "$FG" = 0 ] && ATTACH=1
-ALL=(r1 r2 r3-single r3-nested)
-KNOWN=("${ALL[@]}" r4 levels levels2 r4b r5 r6 r7 rhizo rhizo-nogpu rhizo-drift rhizo-drift-nogpu rhizo-headroom preview)
+KNOWN=(rhizo rhizo-nogpu rhizo-drift rhizo-drift-nogpu rhizo-headroom preview)
 PLAN=()
-if [ -z "$ONLY" ]; then PLAN=("${ALL[@]}")
+if [ -z "$ONLY" ]; then PLAN=(preview-l1 preview-l2 preview-l0)
 else
     IFS=, read -ra want <<<"$ONLY"
     for w in "${want[@]}"; do [[ " ${KNOWN[*]} " == *" $w "* ]] || { echo "run_batches: unknown batch '$w'" >&2; usage; }; done
     for b in "${KNOWN[@]}"; do
         [[ ",$ONLY," == *",$b,"* ]] || continue
-        if [ "$b" = r4 ]; then PLAN+=(r4-pilot r4)
-        elif [ "$b" = r4b ]; then PLAN+=(r4b-pilot r4b)
-        elif [ "$b" = r5 ]; then PLAN+=(r5-pilot r5)
-        elif [ "$b" = r6 ]; then PLAN+=(r6-nested r6-single)
-        elif [ "$b" = r7 ]; then PLAN+=(r7-a r7-b)
-        elif [ "$b" = levels ]; then PLAN+=(ladder-pilot ladder-l0 ladder-l1 ladder-l2)
-        elif [ "$b" = levels2 ]; then PLAN+=(ladder2-pilot ladder2-l0 ladder2-l1 ladder2-l2)
-        elif [ "$b" = preview ]; then PLAN+=(preview-l1 preview-l2 preview-l0)
+        if [ "$b" = preview ]; then PLAN+=(preview-l1 preview-l2 preview-l0)
         else PLAN+=("$b"); fi
     done
 fi
 planned() { [[ " ${PLAN[*]} " == *" $1 "* ]]; }
-levels1_planned() { planned ladder-pilot || planned ladder-l0 || planned ladder-l1 || planned ladder-l2; }
-levels2_planned() { planned ladder2-pilot || planned ladder2-l0 || planned ladder2-l1 || planned ladder2-l2; }
-levels_planned() { levels1_planned || levels2_planned; }
-r4b_planned() { planned r4b-pilot || planned r4b; }
-R4B_EST="estimated duration: 8.5-9 h"
-r5_planned() { planned r5-pilot || planned r5; }
-R5_EST="estimated duration: 4.8 h"
-r6_planned() { planned r6-nested || planned r6-single; }
-R6_EST="estimated duration: 6.0 h"
-r7_planned() { planned r7-a || planned r7-b; }
-r7a_done() { python3 benchmark/batches/per_run_checks.py --attempted "$RES/pcn-r7a.json" "$REPEATS" >/dev/null 2>&1; }
-R7_EST="estimated duration: 4.3 h"
 preview_planned() { planned preview-l0 || planned preview-l1 || planned preview-l2; }
 # END_MARGIN_S: seconds reserved before --end-by for copy-home, scoring and restore
 END_EPOCH=0; END_MARGIN_S=1200; DRY_SPENT=0
@@ -80,7 +60,6 @@ time_share() {
     if [ "$left" -le 0 ] || [ "$w" -le 0 ]; then echo 0; else echo $((left * $(preview_weight "$b") / w)); fi
 }
 PREVIEW_EST="estimated duration: 7 h"
-R7B_EST="estimated duration: 2.2 h"
 RHIZO_ALL=(rhizo rhizo-nogpu rhizo-drift rhizo-drift-nogpu rhizo-headroom)
 is_rhizo() { case "$1" in rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom) return 0;; esac; return 1; }
 rhizo_planned() { local b; for b in "${RHIZO_ALL[@]}"; do planned "$b" && return 0; done; return 1; }
@@ -92,15 +71,6 @@ for b in "${RHIZO_ALL[@]}"; do
 done
 RHIZO_H="$(awk -v n="$RHIZO_N" -v m="$RHIZO_HEADROOM_N" 'BEGIN { h = 0.5 + 2 * n + m; if (h == int(h)) printf "%d", h; else printf "%.1f", h }')"
 RHIZO_EST="estimated duration: $RHIZO_H h"
-LEVELS2_EST="estimated duration: 5.5-6 h"
-lv() {
-    case "$1" in
-        levels2|ladder2-pilot|ladder2-l0|ladder2-l1|ladder2-l2) LVK=levels2; LVS="--variant levels2"; LVP=pc-lb-pilot; LVR="pc-lb0 pc-lb1 pcn-lb2"
-                  LVD=preregistrations/levels2.txt; LVM="ladder2-harness:"; LVO=pc-ladder2 ;;
-        *) LVK=levels; LVS=""; LVP=pc-ld-pilot; LVR="pc-ld0 pc-ld1 pcn-ld2"
-           LVD=preregistrations/levels.txt; LVM="ladder-harness:"; LVO=pc-ladder ;;
-    esac
-}
 
 TESTRUN=0; BAD_STUB=""
 if [ -n "${TEMPO_BATCHES_CMD:-}" ]; then
@@ -173,7 +143,7 @@ dur() {
 }
 HOOKS_OK=" "
 [ "$DRYRES" = 1 ] && HOOKS_OK+="TEMPO_RUN_BATCHES_DRY_RESULTS "
-[ "$TESTRUN" = 1 ] && HOOKS_OK+="TEMPO_BATCHES_CMD TEMPO_L1_CMD TEMPO_L1_DIR TEMPO_L1_SSH TEMPO_L1_SCP TEMPO_L1_BOOT TEMPO_L1_POLL_S TEMPO_L1_DOWN_S TEMPO_R7_AMENDMENT_DOC TEMPO_NO_INHIBIT TEMPO_RUN_BATCHES_SKIP_PREFLIGHT TEMPO_RUN_BATCHES_RESULTS TEMPO_IDLE_SUDO TEMPO_IDLE_SYSTEMCTL TEMPO_R4_PREREGISTRATION_DOC TEMPO_R4B_PREREGISTRATION_DOC TEMPO_R5_PREREGISTRATION_DOC TEMPO_R6_PREREGISTRATION_DOC TEMPO_R7_PREREGISTRATION_DOC TEMPO_LEVELS_PREREGISTRATION_DOC TEMPO_RHIZO_PREREGISTRATION_DOC TEMPO_RHIZO_DRIFT_PREREGISTRATION_DOC TEMPO_RHIZO_HEADROOM_PREREGISTRATION_DOC TEMPO_REALTIME_FILE "
+[ "$TESTRUN" = 1 ] && HOOKS_OK+="TEMPO_BATCHES_CMD TEMPO_L1_CMD TEMPO_L1_DIR TEMPO_L1_SSH TEMPO_L1_SCP TEMPO_L1_BOOT TEMPO_L1_POLL_S TEMPO_L1_DOWN_S TEMPO_NO_INHIBIT TEMPO_RUN_BATCHES_SKIP_PREFLIGHT TEMPO_RUN_BATCHES_RESULTS TEMPO_IDLE_SUDO TEMPO_IDLE_SYSTEMCTL TEMPO_RHIZO_PREREGISTRATION_DOC TEMPO_RHIZO_DRIFT_PREREGISTRATION_DOC TEMPO_RHIZO_HEADROOM_PREREGISTRATION_DOC "
 hook_refusals() {
     local v
     [ -n "$BAD_STUB" ] && echo "TEMPO_BATCHES_CMD: $BAD_STUB"
@@ -184,7 +154,7 @@ hook_refusals() {
             TEMPO_BATCHES_CMD|TEMPO_INHIBITED) ;;
             TEMPO_BATCHES_*) echo "$v set" ;;
             TEMPO_RUN_BATCHES_DRY_RESULTS) echo "$v: test hook" ;;
-            TEMPO_L1_CMD|TEMPO_L1_*|TEMPO_NO_INHIBIT|TEMPO_RUN_BATCHES_*|TEMPO_IDLE_*|TEMPO_R4_*|TEMPO_R4B_*|TEMPO_R5_*|TEMPO_R6_*|TEMPO_R7_*|TEMPO_LEVELS_*|TEMPO_RHIZO_PREREGISTRATION_DOC|TEMPO_RHIZO_DRIFT_PREREGISTRATION_DOC|TEMPO_RHIZO_HEADROOM_PREREGISTRATION_DOC|TEMPO_REALTIME_*) echo "$v: test hook" ;;
+            TEMPO_L1_CMD|TEMPO_L1_*|TEMPO_NO_INHIBIT|TEMPO_RUN_BATCHES_*|TEMPO_IDLE_*|TEMPO_RHIZO_PREREGISTRATION_DOC|TEMPO_RHIZO_DRIFT_PREREGISTRATION_DOC|TEMPO_RHIZO_HEADROOM_PREREGISTRATION_DOC) echo "$v: test hook" ;;
             IDLE_*) [ "$TESTRUN" = 1 ] || echo "$v: test hook" ;;
             *) echo "$v set" ;;
         esac
@@ -389,52 +359,26 @@ elif [ "$DRY" = 0 ] && [ "$FG" = 1 ] && [ "${TEMPO_NO_INHIBIT:-}" != 1 ] && ! in
     echo "run_batches: refusing -- exec under sleep inhibitor failed" >&2; exit 3
 fi
 
-PFX=""; REPEATS=16; PILOT_REPEATS=3; R4B_PILOT_REPEATS=5; R5_PILOT_REPEATS=5; PREVIEW_REPEATS="$(python3 benchmark/batches/preview.py repeats)"
+PFX=""; REPEATS=16; PREVIEW_REPEATS="$(python3 benchmark/batches/preview.py repeats)"
 ONE_ROUND_ENV=()
 if [ "$ONE_ROUND" = 1 ]; then
-    PFX=one-round-; REPEATS=1; PILOT_REPEATS=1; R4B_PILOT_REPEATS=1; R5_PILOT_REPEATS=1; PREVIEW_REPEATS=1
+    PFX=one-round-; REPEATS=1; PREVIEW_REPEATS=1
     ONE_ROUND_ENV=(TEMPO_BATCHES_REPEATS=1 TEMPO_BATCHES_FRAMES=1000 TEMPO_BATCHES_INJECT_S=1 TEMPO_BATCHES_SETTLE_S=0 TEMPO_BATCHES_PREFIX=one-round-)
 fi
-RB_RF=""; RB_LR=""
 if [ "$REMEASURE" = 1 ]; then
     RM_TREE="$(git ls-tree HEAD -- benchmark src tools/build Makefile 2>/dev/null | sha256sum | cut -c1-40)"
     PFX="remeasure-${RM_TREE:0:12}-"
     ONE_ROUND_ENV=(TEMPO_BATCHES_PREFIX="$PFX" TEMPO_BATCHES_REMEASURE=1)
 fi
-if [ "$ONE_ROUND" = 1 ]; then RB_RF="--one-round-fallback"; RB_LR="--range 3000-4000"; fi
-declare -A NAME=([r1]=pc-kern16 [r2]=pc-adapt [r3-single]=pc-r3 [r3-nested]=pcn-r3 [r4-pilot]=pc-r4-pilot [r4]=pc-r4
-                 [ladder-pilot]=pc-ld-pilot [ladder-l0]=pc-ld0 [ladder-l1]=pc-ld1 [ladder-l2]=pcn-ld2
-                 [ladder2-pilot]=pc-lb-pilot [ladder2-l0]=pc-lb0 [ladder2-l1]=pc-lb1 [ladder2-l2]=pcn-lb2
-                 [r4b-pilot]=pc-r4b-pilot [r4b]=pc-r4b [r5-pilot]=pcn-r5-pilot [r5]=pcn-r5 [r6-nested]=pcn-r6 [r6-single]=pc-r6 [r7-a]=pcn-r7a [r7-b]=pcn-r7b [rhizo]=rhizo [rhizo-nogpu]=rhizo-nogpu [rhizo-drift]=rhizo-drift [rhizo-drift-nogpu]=rhizo-drift-nogpu [rhizo-headroom]=rhizo-headroom [preview-l0]=pc-pv0 [preview-l1]=pc-pv1 [preview-l2]=pcn-pv2)
-declare -A LABELS=([r1]="pc-kern16-nonrt pc-kern16-rt" [r2]="fixed-hi fixed-hi-probe adaptive fixed-lo"
-                   [r3-single]="pc-r3-control pc-r3-hog" [r3-nested]="pcn-r3-control pcn-r3-hog"
-                   [r4-pilot]="pc-r4p-control $(python3 -c "import sys; sys.path.insert(0, '.'); from benchmark.score.single_level import r4 as r4_select; print(*('pc-r4p-probe-d%d' % d for d in r4_select.GRID))")"
-                   [r4]="fixed-hi fixed-hi-probe adaptive fixed-lo pc-r4-control"
-                   [ladder-pilot]="pc-ldp-control $(python3 benchmark/score/single_level/levels_select.py --grid | awk '{print $2}' | tr '\n' ' ')"
-                   [ladder-l0]="pc-ld0-control pc-ld0-hog" [ladder-l1]="pc-ld1-control pc-ld1-hog" [ladder-l2]="pcn-ld2-control pcn-ld2-hog"
-                   [ladder2-pilot]="pc-lbp-control $(python3 benchmark/score/single_level/levels_select.py --grid --variant levels2 | awk '{print $2}' | tr '\n' ' ')"
-                   [ladder2-l0]="pc-lb0-control pc-lb0-hog" [ladder2-l1]="pc-lb1-control pc-lb1-hog" [ladder2-l2]="pcn-lb2-control pcn-lb2-hog"
-                   [r4b-pilot]="pc-r4bp-control $(python3 benchmark/score/single_level/r4b.py --grid | awk '{print $2}' | tr '\n' ' ')"
-                   [r4b]="a-fixed-hi a-fixed-hi-probe a-adaptive a-fixed-lo b-fixed-hi b-fixed-hi-probe b-adaptive b-fixed-lo pc-r4b-control"
-                   [r5-pilot]="pcn-r5p-control $(python3 benchmark/score/single_level/r5.py --grid | awk '{print $2}' | tr '\n' ' ')"
-                   [r5]="pcn-r5-fixed-hi pcn-r5-fixed-hi-probe pcn-r5-adaptive pcn-r5-fixed-lo pcn-r5-control"
-                   [r6-nested]="pcn-r6-fixed-hi pcn-r6-fixed-hi-probe pcn-r6-adaptive pcn-r6-adaptive-rs pcn-r6-fixed-lo pcn-r6-control"
-                   [r6-single]="pc-r6-fixed-hi pc-r6-fixed-hi-probe pc-r6-adaptive pc-r6-adaptive-rs pc-r6-fixed-lo pc-r6-control"
-                   [r7-a]="pcn-r7a-fixed-hi pcn-r7a-fixed-hi-probe pcn-r7a-adaptive pcn-r7a-adaptive-rs pcn-r7a-fixed-lo pcn-r7a-control"
-                   [r7-b]="pcn-r7b-fixed-hi pcn-r7b-fixed-hi-probe pcn-r7b-adaptive pcn-r7b-adaptive-rs pcn-r7b-fixed-lo pcn-r7b-control"
-                   [rhizo]="rhizo-noload-noadpf rhizo-noload-adpf rhizo-vmload-noadpf rhizo-vmload-adpf rhizo-pcload-noadpf rhizo-pcload-adpf"
+declare -A NAME=([rhizo]=rhizo [rhizo-nogpu]=rhizo-nogpu [rhizo-drift]=rhizo-drift [rhizo-drift-nogpu]=rhizo-drift-nogpu [rhizo-headroom]=rhizo-headroom [preview-l0]=pc-pv0 [preview-l1]=pc-pv1 [preview-l2]=pcn-pv2)
+declare -A LABELS=([rhizo]="rhizo-noload-noadpf rhizo-noload-adpf rhizo-vmload-noadpf rhizo-vmload-adpf rhizo-pcload-noadpf rhizo-pcload-adpf"
                    [rhizo-nogpu]="nogpu-rhizo-noload-noadpf nogpu-rhizo-noload-adpf nogpu-rhizo-vmload-noadpf nogpu-rhizo-vmload-adpf nogpu-rhizo-pcload-noadpf nogpu-rhizo-pcload-adpf"
                    [rhizo-drift]="drift-rhizo-noload-noadpf drift-rhizo-noload-adpf drift-rhizo-vmload-noadpf drift-rhizo-vmload-adpf drift-rhizo-pcload-noadpf drift-rhizo-pcload-adpf"
                    [rhizo-drift-nogpu]="drift-nogpu-rhizo-noload-noadpf drift-nogpu-rhizo-noload-adpf drift-nogpu-rhizo-vmload-noadpf drift-nogpu-rhizo-vmload-adpf drift-nogpu-rhizo-pcload-noadpf drift-nogpu-rhizo-pcload-adpf"
                    [rhizo-headroom]="headroom-rhizo-noload headroom-rhizo-vmload headroom-rhizo-pcload"
                    [preview-l0]="$(python3 benchmark/batches/preview.py labels l0)" [preview-l1]="$(python3 benchmark/batches/preview.py labels l1)"
                    [preview-l2]="$(python3 benchmark/batches/preview.py labels l2)")
-r4b_labels() {
-    if [ "$(sed -n 's/^selected_duty_b=//p' "$RES/${PFX}pc-r4b-pilot.selection" 2>/dev/null | tail -1)" = none ]; then
-        LABELS[r4b]="a-fixed-hi a-fixed-hi-probe a-adaptive a-fixed-lo pc-r4b-control"
-    fi
-}
-reps() { case "$1" in r4-pilot|ladder-pilot|ladder2-pilot) echo "$PILOT_REPEATS";; r4b-pilot) echo "$R4B_PILOT_REPEATS";; r5-pilot) echo "$R5_PILOT_REPEATS";; preview-l0|preview-l1|preview-l2) echo "$PREVIEW_REPEATS";; *) echo "$REPEATS";; esac; }
+reps() { case "$1" in preview-l0|preview-l1|preview-l2) echo "$PREVIEW_REPEATS";; *) echo "$REPEATS";; esac; }
 labels() { local l out=(); for l in ${LABELS[$1]}; do out+=("$PFX$l"); done; echo "${out[*]}"; }
 if [ "$TESTRUN" = 1 ]; then read -ra PCB <<<"$TEMPO_BATCHES_CMD"; else PCB=(bash benchmark/batches/run_one.sh); fi
 STAMP="$(date +%Y%m%d-%H%M)"
@@ -445,7 +389,7 @@ SSH=(ssh -n -p "$VM_SSH_PORT" -o "UserKnownHostsFile=$L1D/known_hosts" -o Strict
      -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 tempo@127.0.0.1)
 SCP=(scp -q -P "$VM_SSH_PORT" -o "UserKnownHostsFile=$L1D/known_hosts" -o StrictHostKeyChecking=accept-new
      -o BatchMode=yes -o ConnectTimeout=10)
-if [ "$ONE_ROUND" = 1 ]; then L1_BATCH_S=3600; else L1_BATCH_S=18000; fi
+if [ "$ONE_ROUND" = 1 ]; then L1_BATCH_S=3600; else L1_BATCH_S=43200; fi
 L1_POLL_S=30; L1_DOWN_S=600
 L1BOOT=(bash benchmark/vm/run.sh --background)
 if [ "$TESTRUN" = 1 ]; then
@@ -514,85 +458,20 @@ for d in "${ODS[@]}"; do
 done
 if [ "$REMEASURE" = 1 ]; then
     for f in benchmark/batches/run_one.sh benchmark/run/paired.py benchmark/batches/per_run_checks.py benchmark/batches/move_interrupted_batch.sh benchmark/host/idle_machine.sh \
-             benchmark/lib.py benchmark/host/settings.conf benchmark/run/experiment.sh benchmark/score/nested/quality_shedding.py benchmark/score/single_level/r1_r3.py \
-             benchmark/score/single_level/r4.py benchmark/score/single_level/r4b.py benchmark/score/single_level/r5.py benchmark/score/single_level/r6.py benchmark/score/single_level/r7.py \
-             benchmark/score/single_level/levels_select.py benchmark/score/single_level/levels.py benchmark/vm/run.sh benchmark/vm/sync.sh benchmark/vm/make.sh \
+             benchmark/lib.py benchmark/host/settings.conf benchmark/run/experiment.sh benchmark/batches/measurement_code.py benchmark/vm/run.sh benchmark/vm/sync.sh benchmark/vm/make.sh \
              benchmark/run/rhizo/batch.sh benchmark/run/rhizo/run.sh benchmark/run/rhizo/lib.sh benchmark/run/rhizo/host.py benchmark/score/rhizo/frames.py benchmark/score/rhizo/trace.py benchmark/score/rhizo/score.py benchmark/score/rhizo/headroom.py src/android/pipeline.c src/android/args.h src/android/cpu_load.c \
              src/android/app/loop.c src/android/app/run_args.h src/android/app/AndroidManifest.xml tools/build/android_app.sh \
              src/pipeline/pipeline.c tools/build/guest_kernel.sh; do
         [ -e "$f" ] || REFUSE+=("no $f")
     done
-    if r6_planned || r7_planned; then
-        for f in results/single_level/r5/pcn-r5-pilot.json results/single_level/r4b/pc-r4b-a.json; do
-            [ -e "$f" ] || REFUSE+=("no $f")
-        done
-    fi
     git rev-parse --verify -q HEAD >/dev/null || REFUSE+=("no HEAD")
 fi
-doc_found() { [ -f "$1" ] || { REFUSE+=("no $1"); return 1; }; }
 SKIP_PF=0; [ "$TESTRUN" = 1 ] && [ "${TEMPO_RUN_BATCHES_SKIP_PREFLIGHT:-}" = 1 ] && SKIP_PF=1
-if planned r4 && [ "$CODECHECK" = 1 ]; then
-    R4DOC=preregistrations/r4.txt; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_R4_PREREGISTRATION_DOC:-}" ] && R4DOC="$TEMPO_R4_PREREGISTRATION_DOC"
-    doc_found "$R4DOC" && { hmsg="$(python3 benchmark/score/single_level/r4.py --measurement-code "$R4DOC" 2>&1)" \
-        || REFUSE+=("R4 code check: ${hmsg#r4_select: refusing -- }"); }
-fi
-if r4b_planned; then
-    RTF=/sys/kernel/realtime; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_REALTIME_FILE:-}" ] && RTF="$TEMPO_REALTIME_FILE"
-    [ "$(cat "$RTF" 2>/dev/null)" = 1 ] \
-        || REFUSE+=("R4b: no PREEMPT_RT host ($RTF, $(uname -r))")
-    if [ "$CODECHECK" = 1 ]; then
-        BDOC=preregistrations/r4b.txt; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_R4B_PREREGISTRATION_DOC:-}" ] && BDOC="$TEMPO_R4B_PREREGISTRATION_DOC"
-        doc_found "$BDOC" && { hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$BDOC" --mark "r4b-harness:" 2>&1)" \
-            || REFUSE+=("R4b code check: ${hmsg#levels_score: refusing -- }"); }
-    fi
-fi
-if r5_planned; then
-    RTF=/sys/kernel/realtime; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_REALTIME_FILE:-}" ] && RTF="$TEMPO_REALTIME_FILE"
-    [ "$(cat "$RTF" 2>/dev/null)" = 1 ] \
-        || REFUSE+=("R5: no PREEMPT_RT host ($RTF, $(uname -r))")
-    if [ "$CODECHECK" = 1 ]; then
-        FDOC=preregistrations/r5.txt; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_R5_PREREGISTRATION_DOC:-}" ] && FDOC="$TEMPO_R5_PREREGISTRATION_DOC"
-        doc_found "$FDOC" && { hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$FDOC" --mark "r5-harness:" 2>&1)" \
-            || REFUSE+=("R5 code check: ${hmsg#levels_score: refusing -- }"); }
-    fi
-fi
-if r6_planned; then
-    RTF=/sys/kernel/realtime; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_REALTIME_FILE:-}" ] && RTF="$TEMPO_REALTIME_FILE"
-    [ "$(cat "$RTF" 2>/dev/null)" = 1 ] \
-        || REFUSE+=("R6: no PREEMPT_RT host ($RTF, $(uname -r))")
-    if [ "$CODECHECK" = 1 ]; then
-        SDOC=preregistrations/r6.txt; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_R6_PREREGISTRATION_DOC:-}" ] && SDOC="$TEMPO_R6_PREREGISTRATION_DOC"
-        doc_found "$SDOC" && { hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$SDOC" --mark "r6-harness:" 2>&1)" \
-            || REFUSE+=("R6 code check: ${hmsg#levels_score: refusing -- }"); }
-    fi
-fi
-if r7_planned; then
-    RTF=/sys/kernel/realtime; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_REALTIME_FILE:-}" ] && RTF="$TEMPO_REALTIME_FILE"
-    [ "$(cat "$RTF" 2>/dev/null)" = 1 ] \
-        || REFUSE+=("R7: no PREEMPT_RT host ($RTF, $(uname -r))")
-    if [ "$CODECHECK" = 1 ] && ! r7a_done; then
-        UDOC=preregistrations/r7.txt; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_R7_PREREGISTRATION_DOC:-}" ] && UDOC="$TEMPO_R7_PREREGISTRATION_DOC"
-        doc_found "$UDOC" && { hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$UDOC" --mark "r7-harness:" 2>&1)" \
-            || REFUSE+=("R7 code check: ${hmsg#levels_score: refusing -- }"); }
-    elif [ "$CODECHECK" = 1 ]; then
-        ADOC=preregistrations/r7_amendment.txt; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_R7_AMENDMENT_DOC:-}" ] && ADOC="$TEMPO_R7_AMENDMENT_DOC"
-        doc_found "$ADOC" && { hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$ADOC" --mark "r7b-harness:" 2>&1)" \
-            || REFUSE+=("R7 amendment code check: ${hmsg#levels_score: refusing -- }"); }
-        am="$(sed -n 's/.*<!-- r7b-harness: \([0-9a-f]*\) -->.*/\1/p' "$ADOC" 2>/dev/null | head -1)"
-        if [ "$TESTRUN" = 0 ]; then
-            allowed="$(sed -n 's/.*<!-- r7b-allowed: \(.*\) -->.*/\1/p' "$ADOC" 2>/dev/null)"
-            if [ -z "$allowed" ]; then extra="no r7b-allowed in $ADOC"
-            else extra="$(git diff --name-only 6c82617 "${am:-HEAD}" -- bench guest src Makefile 2>&1 \
-                | grep -vxF -f <(printf '%s\n' $allowed))"; fi
-            [ -z "$extra" ] || REFUSE+=("!= 6c82617: $(echo $extra)")
-        fi
-    fi
-fi
 rhizo_marks() {
-    local doc="$1" mark="$2" who="$3" hmsg rtree ksha got
+    local doc="$1" mark="$2" batch="$3" hmsg rtree ksha got
     [ -f "$doc" ] || { REFUSE+=("no $doc"); return; }
-    hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$doc" --mark "$mark" 2>&1)" \
-        || REFUSE+=("$who code check: ${hmsg#levels_score: refusing -- }")
+    hmsg="$(python3 benchmark/batches/measurement_code.py "$doc" --mark "$mark" 2>&1)" \
+        || REFUSE+=("$batch: ${hmsg#measurement_code: refusing -- }")
     rtree="$(sed -n 's/.*<!-- rhizo-tree: \([0-9a-f]*\) -->.*/\1/p' "$doc" 2>/dev/null | head -1)"
     if [ -z "$rtree" ]; then REFUSE+=("$doc: no rhizo-tree")
     else
@@ -627,29 +506,11 @@ if rhizo_planned; then
         fi
     fi
 fi
-if levels_planned; then
-    RTF=/sys/kernel/realtime; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_REALTIME_FILE:-}" ] && RTF="$TEMPO_REALTIME_FILE"
-    [ "$(cat "$RTF" 2>/dev/null)" = 1 ] \
-        || REFUSE+=("levels: no PREEMPT_RT host ($RTF, $(uname -r))")
-    for lk in levels levels2; do
-        { [ "$lk" = levels ] && levels1_planned; } || { [ "$lk" = levels2 ] && levels2_planned; } || continue
-        lv "$lk"
-        if [ "$CODECHECK" = 1 ]; then
-            LDOC="$LVD"; [ "$TESTRUN" = 1 ] && [ -n "${TEMPO_LEVELS_PREREGISTRATION_DOC:-}" ] && LDOC="$TEMPO_LEVELS_PREREGISTRATION_DOC"
-            doc_found "$LDOC" && { hmsg="$(python3 benchmark/score/single_level/levels.py --measurement-code "$LDOC" --mark "$LVM" 2>&1)" \
-                || REFUSE+=("$lk code check: ${hmsg#levels_score: refusing -- }"); }
-        fi
-        if [ "$lk" = levels2 ] && [ "$REMEASURE" = 0 ]; then
-            vmsg="$(python3 benchmark/score/single_level/levels_select.py --verify-frozen "$RES/pc-ld-pilot.selection" results/single_level/levels/pc-ld-pilot.json 2>&1)" \
-                || REFUSE+=("levels rev 1 not frozen: ${vmsg#levels_select: refusing -- }")
-        fi
-    done
-fi
-HOST_BATCH=0; for b in r1 r2 r3-single r4 r4b-pilot r4b r6-single ladder-pilot ladder-l0 ladder-l1 ladder2-pilot ladder2-l0 ladder2-l1 preview-l0 preview-l1; do planned "$b" && HOST_BATCH=1; done
+HOST_BATCH=0; for b in preview-l0 preview-l1; do planned "$b" && HOST_BATCH=1; done
 if [ "$SKIP_PF" = 0 ]; then
     [ -z "$(git status --porcelain 2>&1)" ] || REFUSE+=("git tree dirty")
-    need_k=(); { planned r1 || planned preview-l1; } && need_k+=(kernel-rt)
-    { planned r1 || planned r2 || planned r3-single || planned r3-nested || planned r4 || levels_planned || r4b_planned || r5_planned || r6_planned || r7_planned || planned preview-l1 || planned preview-l2; } && need_k+=(kernel-nonrt)
+    need_k=(); planned preview-l1 && need_k+=(kernel-rt)
+    { planned preview-l1 || planned preview-l2; } && need_k+=(kernel-nonrt)
     for k in "${need_k[@]}"; do
         [ -f "build/$k/vmlinuz" ] || REFUSE+=("no build/$k/vmlinuz")
     done
@@ -659,12 +520,11 @@ if [ "$SKIP_PF" = 0 ]; then
         done
     fi
     pgrep -f -- '-name tempo-l1' >/dev/null && REFUSE+=("L1 VM running")
-    for nb in r3-nested ladder-l2 ladder2-l2 r5-pilot r5 r6-nested r7-a r7-b preview-l2; do
-        planned "$nb" || continue
+    if planned preview-l2; then
         [ -f "$L1D/l1.qcow2" ] || REFUSE+=("no $L1D/l1.qcow2")
         [ -f "$L1D/seed.img" ] || REFUSE+=("no $L1D/seed.img")
         command -v qemu-system-x86_64 >/dev/null || REFUSE+=("no qemu-system-x86_64")
-    done
+    fi
     if rhizo_planned && [ -d "${RHIZO_TREE:-/nonexistent}" ]; then
         [ -z "$(git -C "$RHIZO_TREE" status --porcelain --untracked-files=no 2>&1)" ] || REFUSE+=("Rhizo checkout $RHIZO_TREE dirty")
         (cd "$RHIZO_TREE" && python3 tools/build/stamps.py deb-require) >/dev/null 2>&1 || REFUSE+=("Rhizo .deb stale ($RHIZO_TREE)")
@@ -683,7 +543,7 @@ if [ "$DRY" = 0 ]; then
     exec 9>>"$RES/.run_batches.lock" && flock -n 9 || REFUSE+=("$RES/.run_batches.lock held")
     [ "$FG" = 0 ] || [ "${TEMPO_NO_INHIBIT:-}" = 1 ] || inhibited || REFUSE+=("no sleep inhibitor")
 fi
-HOSTPAT='PREEMPT_RT host|build/kernel-|NOPASSWD sudo|build/vm/|qemu-system|L1 VM (is )?running|graphical session|git tree (is )?dirty|sleep inhibitor|idle state|host idle'
+HOSTPAT='build/kernel-|NOPASSWD sudo|build/vm/|qemu-system|L1 VM (is )?running|graphical session|git tree (is )?dirty|sleep inhibitor|idle state|host idle'
 HOSTPAT+='|RHIZO_TREE|Rhizo checkout|Rhizo [.]deb|trace_processor|build/android/|build/rhizo_vm/|(a )?VM (is )?running|Rhizo batch (is still )?set up|older than its sources'
 REPO_REFUSED=0
 if [ "${#REFUSE[@]}" -gt 0 ]; then
@@ -840,7 +700,7 @@ if [ "$FG" = 0 ]; then
         [ "$IDLE" = 1 ] && echo "run_batches: host idled"
         [ "$TESTRUN" = 1 ] && echo "run_batches: TEST RUN: ${PCB[*]}, $RES"
         if [ "$ONE_ROUND" = 0 ]; then
-            echo "TEMPO BATCHES RUNNING (started $(date +%H:%M); ~$([ "${PLAN[*]}" = "r4-pilot r4" ] && echo 3-4 || { levels2_planned && echo 5.5-6; } || { r4b_planned && echo 8.5-9; } || { rhizo_only && echo "$RHIZO_H"; } || echo 4-5) h)"
+            echo "TEMPO BATCHES RUNNING (started $(date +%H:%M); ~$(rhizo_only && echo "$RHIZO_H" || echo 7) h)"
         fi
         exit 0
     fi
@@ -868,13 +728,6 @@ if [ "$DRY" = 0 ]; then
     else HDR+=("inhibitor: pid $PPID ($(cat /proc/$PPID/comm 2>/dev/null))"); fi
     { printf '%s\n' "${HDR[@]}"; echo "top CPU:"; ps -eo pcpu,comm --sort=-pcpu | head -6 | sed 's/^/  /'; } > "$SUM/header.txt"
 fi
-levels2_planned && [ "$ONE_ROUND" = 0 ] && HDR+=("$LEVELS2_EST")
-r4b_planned && [ "$ONE_ROUND" = 0 ] && HDR+=("$R4B_EST")
-r5_planned && [ "$ONE_ROUND" = 0 ] && HDR+=("$R5_EST")
-r6_planned && [ "$ONE_ROUND" = 0 ] && HDR+=("$R6_EST")
-if r7_planned && [ "$ONE_ROUND" = 0 ]; then
-    if r7a_done; then HDR+=("$R7B_EST"); else HDR+=("$R7_EST"); fi
-fi
 if rhizo_planned && [ "$ONE_ROUND" = 0 ]; then HDR+=("$RHIZO_EST"); fi
 preview_planned && [ "$ONE_ROUND" = 0 ] && HDR+=("$PREVIEW_EST")
 [ "$END_EPOCH" -gt 0 ] && HDR+=("end by: $(date -d "@$END_EPOCH" '+%a %b %-d %H:%M')")
@@ -883,15 +736,10 @@ for h in "${HDR[@]}"; do say "run_batches: $h"; done
 [ "$DRY" = 1 ] || [ "$REMEASURE" = 0 ] || printf '%s\n' "commit $HEAD_SHA" "tree $RM_TREE" > "$SUM/remeasure.txt"
 [ "${#ONE_ROUND_ENV[@]}" -gt 0 ] && export "${ONE_ROUND_ENV[@]}"
 
-declare -A STATUS=() LOGOF=() ATTN=() SCORED=() ASIDE=() ABORT1=() NORUN=() CRASHNOTE=()
-SELBAD=0
-R4BSELBAD=0
-R5SELBAD=0
-declare -A LSELBAD=([levels]=0 [levels2]=0)
-R1_ABORT="FAILED (exit 5)"
+declare -A STATUS=() LOGOF=() ATTN=() ASIDE=() ABORT1=() NORUN=() CRASHNOTE=()
 batch_status() {
     if [ "$2" = 0 ]; then STATUS[$1]="DONE"
-    elif [ "$2" = 5 ]; then STATUS[$1]="$R1_ABORT"; ABORT1[$1]=1; ATTN[$1]=1
+    elif [ "$2" = 5 ]; then STATUS[$1]="FAILED (exit 5)"; ABORT1[$1]=1; ATTN[$1]=1
     else STATUS[$1]="FAILED (exit $2${L1_REASON:+: $L1_REASON})"; ATTN[$1]=1; fi
 }
 finished() { python3 benchmark/batches/per_run_checks.py --attempted "$1" "${2:-$REPEATS}" >/dev/null 2>&1; }
@@ -962,118 +810,6 @@ score_host() {
         return 0
     fi
     case "$b" in
-        r1)
-            scoring_copy "$json" "$log"
-            step_to "$RES/$name.score.txt" "$log" python3 benchmark/score/single_level/r1_r3.py r1 "$SRC" || rc=1 ;;
-        r2)
-            scoring_copy "$json" "$log"
-            step_to "$RES/$name.score.txt" "$log" python3 benchmark/score/nested/quality_shedding.py --paired "$SRC" || rc=1
-            step_to "$SUM/r2-ratio.txt" "$log" python3 benchmark/batches/per_run_checks.py --r2-ratio "$SRC" || rc=1
-            [ "$DRY" = 1 ] || cat "$SUM/r2-ratio.txt" >> "$RES/$name.score.txt" ;;
-        ladder-pilot|ladder2-pilot)
-            lv "$b"
-            local lsel="$RES/${PFX}$LVP.selection" lsrc
-            step "$log" python3 benchmark/score/single_level/levels_select.py --select "$json" --record "$lsel" $LVS ${PFX:+--prefix "$PFX"} $RB_RF $RB_LR; lsrc=$?
-            if [ "$lsrc" = 0 ]; then SCORED[$b]=1
-            elif [ "$lsrc" = 3 ]; then LSELBAD[$LVK]=1; ATTN[$b]=1; say "    $lsel != pilot; levels refused"
-            else ATTN[$b]=1; say "    levels selection failed"; fi
-            return 0 ;;
-        r4b-pilot)
-            local bsel="$RES/${PFX}pc-r4b-pilot.selection" bsrc
-            step "$log" python3 benchmark/score/single_level/r4b.py --select "$json" --record "$bsel" ${PFX:+--prefix "$PFX"} $RB_RF; bsrc=$?
-            if [ "$bsrc" = 0 ]; then SCORED[$b]=1
-            elif [ "$bsrc" = 3 ]; then R4BSELBAD=1; ATTN[$b]=1; say "    $bsel != pilot; R4b refused"
-            else ATTN[$b]=1; say "    R4b selection failed"; fi
-            return 0 ;;
-        r4b)
-            local l lrc rcs=0 out="$RES/$name.score.txt" ld lfiles=()
-            r4b_labels
-            [ "$DRY" = 1 ] || : > "$out.tmp"
-            for l in a b; do
-                [ "$l" = b ] && [[ " ${LABELS[r4b]} " != *" b-fixed-hi "* ]] && { say "    load B not selected"; [ "$DRY" = 1 ] || echo "load B: not run ($(grep -m1 '^not run: ' "$RES/${PFX}pc-r4b-pilot.selection" 2>/dev/null))" >> "$out.tmp"; lfiles+=(/dev/null); continue; }
-                ld="$RES/$name-$l.arrived.json"
-                step_to "$SUM/r4b-$l-arrival.txt" "$log" python3 benchmark/score/single_level/r4b.py --split "$json" "$l" "$ld" ${PFX:+--prefix "$PFX"}; lrc=$?
-                [ "$DRY" = 1 ] || cat "$SUM/r4b-$l-arrival.txt" >> "$out.tmp"
-                if [ "$lrc" = 0 ]; then
-                    step_to "$SUM/r4b-$l-adapt.txt" "$log" python3 benchmark/score/nested/quality_shedding.py --paired "$ld" || rcs=1
-                    step_to "$SUM/r4b-$l-ratio.txt" "$log" python3 benchmark/score/single_level/r4b.py --ratio "$l" "$ld" || rcs=1
-                    [ "$DRY" = 1 ] || { cat "$SUM/r4b-$l-adapt.txt" "$SUM/r4b-$l-ratio.txt" > "$SUM/r4b-$l-score.txt"; cat "$SUM/r4b-$l-score.txt" >> "$out.tmp"; }
-                    lfiles+=("$SUM/r4b-$l-score.txt")
-                elif [ "$lrc" = 4 ]; then
-                    [ "$ONE_ROUND" = 1 ] || ATTN[$b]=1
-                    say "    R4b load ${l^^} VOID"
-                    lfiles+=(/dev/null)
-                else rcs=1; lfiles+=(/dev/null); fi
-            done
-            step_to "$SUM/r4b-cross.txt" "$log" python3 benchmark/score/single_level/r4b.py --cross "${lfiles[@]}" || rcs=1
-            if [ "$DRY" = 0 ]; then
-                cat "$SUM/r4b-cross.txt" >> "$out.tmp"; mv -f "$out.tmp" "$out"
-                [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $json" "$out"
-            fi
-            stamp_score "$out"
-            if [ "$rcs" = 0 ]; then SCORED[$b]=1; else ATTN[$b]=1; say "    scoring $b failed"; fi
-            return 0 ;;
-        r5-pilot)
-            local fsel="$RES/${PFX}pcn-r5-pilot.selection" fsrc
-            step "$log" python3 benchmark/score/single_level/r5.py --select "$json" --record "$fsel" ${PFX:+--prefix "$PFX"} $RB_RF; fsrc=$?
-            if [ "$fsrc" = 0 ]; then SCORED[$b]=1
-            elif [ "$fsrc" = 3 ]; then R5SELBAD=1; ATTN[$b]=1; say "    $fsel != pilot; R5 refused"
-            else ATTN[$b]=1; say "    R5 selection failed"; fi
-            return 0 ;;
-        r5)
-            local frc rcs=0 out="$RES/$name.score.txt" ld="$RES/$name.arrived.json" fscore=/dev/null
-            [ "$DRY" = 1 ] || : > "$out.tmp"
-            step_to "$SUM/r5-arrival.txt" "$log" python3 benchmark/score/single_level/r5.py --split "$json" "$ld" ${PFX:+--prefix "$PFX"}; frc=$?
-            [ "$DRY" = 1 ] || cat "$SUM/r5-arrival.txt" >> "$out.tmp"
-            if [ "$frc" = 0 ]; then
-                step_to "$SUM/r5-adapt.txt" "$log" python3 benchmark/score/nested/quality_shedding.py --paired "$ld" || rcs=1
-                step_to "$SUM/r5-ratio.txt" "$log" python3 benchmark/score/single_level/r5.py --ratio "$ld" || rcs=1
-                [ "$DRY" = 1 ] || { cat "$SUM/r5-adapt.txt" "$SUM/r5-ratio.txt" > "$SUM/r5-score.txt"; cat "$SUM/r5-score.txt" >> "$out.tmp"; }
-                fscore="$SUM/r5-score.txt"
-            elif [ "$frc" = 4 ]; then
-                [ "$ONE_ROUND" = 1 ] || ATTN[$b]=1
-                say "    R5 VOID"
-            else rcs=1; fi
-            step_to "$SUM/r5-cross.txt" "$log" python3 benchmark/score/single_level/r5.py --cross-level "$fscore" || rcs=1
-            if [ "$DRY" = 0 ]; then
-                cat "$SUM/r5-cross.txt" >> "$out.tmp"; mv -f "$out.tmp" "$out"
-                [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $json" "$out"
-            fi
-            stamp_score "$out"
-            if [ "$rcs" = 0 ]; then SCORED[$b]=1; else ATTN[$b]=1; say "    scoring $b failed"; fi
-            return 0 ;;
-        r6-nested|r6-single|r7-a|r7-b)
-            local lv=single sel=benchmark/score/single_level/r6.py; [ "$b" = r6-nested ] && lv=nested
-            case "$b" in r7-a) lv=a; sel=benchmark/score/single_level/r7.py;; r7-b) lv=b; sel=benchmark/score/single_level/r7.py;; esac
-            local arm tag frc rcs=0 out="$RES/$name.score.txt" ld rsfile=/dev/null
-            [ "$DRY" = 1 ] || : > "$out.tmp"
-            for arm in adaptive-rs adaptive; do
-                tag=rs; [ "$arm" = adaptive ] && tag=old
-                ld="$RES/$name-$tag.arrived.json"
-                [ "$DRY" = 1 ] || echo "== $arm ==" >> "$out.tmp"
-                step_to "$SUM/$b-$tag-arrival.txt" "$log" python3 "$sel" --split "$json" "$lv" "$arm" "$ld" ${PFX:+--prefix "$PFX"}; frc=$?
-                [ "$DRY" = 1 ] || cat "$SUM/$b-$tag-arrival.txt" >> "$out.tmp"
-                if [ "$frc" = 0 ]; then
-                    step_to "$SUM/$b-$tag-adapt.txt" "$log" python3 benchmark/score/nested/quality_shedding.py --paired "$ld" || rcs=1
-                    step_to "$SUM/$b-$tag-ratio.txt" "$log" python3 "$sel" --ratio "$lv" "$arm" "$ld" || rcs=1
-                    step_to "$SUM/$b-$tag-vsfh.txt" "$log" python3 "$sel" --vs-fixed-hi "$lv" "$arm" "$ld" || rcs=1
-                    [ "$DRY" = 1 ] || cat "$SUM/$b-$tag-adapt.txt" "$SUM/$b-$tag-ratio.txt" "$SUM/$b-$tag-vsfh.txt" >> "$out.tmp"
-                    [ "$arm" = adaptive-rs ] && { rsfile="$SUM/$b-rs-score.txt"; [ "$DRY" = 1 ] || cat "$SUM/$b-$tag-adapt.txt" "$SUM/$b-$tag-ratio.txt" > "$rsfile"; }
-                elif [ "$frc" = 4 ]; then
-                    if [ "$arm" = adaptive-rs ]; then
-                        [ "$ONE_ROUND" = 1 ] || ATTN[$b]=1
-                        say "    $([[ "$b" == r7-* ]] && echo R7 || echo R6) $lv VOID"
-                    fi
-                else rcs=1; fi
-            done
-            step_to "$SUM/$b-verdict.txt" "$log" python3 "$sel" --verdict "$lv" "$rsfile" || rcs=1
-            if [ "$DRY" = 0 ]; then
-                cat "$SUM/$b-verdict.txt" >> "$out.tmp"; mv -f "$out.tmp" "$out"
-                [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $json" "$out"
-            fi
-            stamp_score "$out"
-            if [ "$rcs" = 0 ]; then SCORED[$b]=1; else ATTN[$b]=1; say "    scoring $b failed"; fi
-            return 0 ;;
         rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom)
             local gpu=on drift=""; [[ "$b" == *-nogpu ]] && gpu=off; [[ "$b" == rhizo-drift* ]] && drift=--drift
             scoring_copy "$json" "$log"
@@ -1086,33 +822,11 @@ score_host() {
                 rc=0; [ "$ONE_ROUND" = 1 ] || ATTN[$b]=1
                 say "    $b VOID: kept <12 rounds"
             elif [ "$rc" != 0 ]; then rc=1; fi ;;
-        r4-pilot)
-            local sel="$RES/${PFX}pc-r4-pilot.selection" src
-            step "$log" python3 benchmark/score/single_level/r4.py --select "$json" --record "$sel" ${PFX:+--prefix "$PFX"} $RB_RF; src=$?
-            if [ "$src" = 0 ]; then SCORED[$b]=1
-            elif [ "$src" = 3 ]; then SELBAD=1; ATTN[$b]=1; say "    $sel != pilot; R4 refused"
-            else ATTN[$b]=1; say "    R4 selection failed"; fi
-            return 0 ;;
-        r4)
-            local arr="$RES/$name.arrived.json" arrival_rc
-            step_to "$SUM/r4-arrival.txt" "$log" python3 benchmark/score/single_level/r4.py --arrival "$json" "$arr" ${PFX:+--prefix "$PFX"}; arrival_rc=$?
-            if [ "$arrival_rc" = 0 ]; then
-                step_to "$SUM/r4-adapt.txt" "$log" python3 benchmark/score/nested/quality_shedding.py --paired "$arr" || rc=1
-                step_to "$SUM/r4-ratio.txt" "$log" python3 benchmark/score/single_level/r4.py --ratio "$arr" || rc=1
-                [ "$DRY" = 1 ] || cat "$SUM/r4-arrival.txt" "$SUM/r4-adapt.txt" "$SUM/r4-ratio.txt" > "$RES/$name.score.txt"
-            elif [ "$arrival_rc" = 4 ]; then
-                ATTN[$b]=1; say "    R4 VOID"
-                [ "$DRY" = 1 ] || cp "$SUM/r4-arrival.txt" "$RES/$name.score.txt"
-            else rc=1; fi
-            [ "$DRY" = 1 ] || { [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $json" "$RES/$name.score.txt"; }
-            stamp_score "$RES/$name.score.txt"
-            if [ "$rc" = 0 ]; then SCORED[$b]=1; else ATTN[$b]=1; say "    scoring $b failed"; fi
-            return 0 ;;
         *) return 0 ;;
     esac
     [ "$DRY" = 1 ] || { [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $json (stripped)" "$RES/$name.score.txt"; }
     stamp_score "$RES/$name.score.txt"
-    if [ "$rc" = 0 ]; then SCORED[$b]=1; else ATTN[$b]=1; say "    scoring $b failed"; fi
+    [ "$rc" = 0 ] || { ATTN[$b]=1; say "    scoring $b failed"; }
 }
 
 checks_line() {
@@ -1126,7 +840,7 @@ probe_trouble() {
          END { exit !bad }' "$1" 2>/dev/null
 }
 verdicts() {
-    grep -E '^(guard P7/P8|guard P6|not run|scored at|selected at|ONE-ROUND|R1a|R1b|R3a|complete|injection_confirmed|rt_max_higher|p_max|p_p999|nested_over_single_max|p|why|topology|R[135]: VOID)[: ]|^P[5-8] |^  (HIT|MISS) |round\(s\) void|no usable rounds|no data yet|^R2 ratio|^R4[: ]|^(arrival|duty [0-9]+([.][0-9]+)?|reported, not a rule):|^kept by both rules|^(selected_duty|selected_duty_a|selected_duty_b|one_round_forced)=|^load [AB]: (arrival|kept)|^R4b load|^R5 ratio|^cross-load|^cross-level|^R6 [a-z-]+ (verdict|adaptive-rs ratio|adaptive ratio|adaptive-rs: (arrival|kept)|adaptive-rs: VOID)|^R6 [a-z-]+: |^R7 [ab] (verdict|interpretation|adaptive-rs ratio|adaptive ratio|adaptive-rs: (arrival|kept)|adaptive-rs: VOID)|^R7 [ab]: |^reported, not scored: R7|^== adaptive|^reported, not scored: R6|^load [AB] guard|^no duty in the grid|^P[1-4] (HIT|MISS):|^H[12] (HIT|MISS):|^rounds kept|^VOID:|^reported:|^interpretation:|^not kept:' "$1" 2>/dev/null | sed 's/^/    /'
+    grep -E '^(scored at|ONE-ROUND)[: ]|^P5 |^P[1-4] (HIT|MISS):|^H[12] (HIT|MISS):|^rounds kept|^VOID:|^reported:|^interpretation:|^not kept:' "$1" 2>/dev/null | sed 's/^/    /'
 }
 idle_section() {
     if [ "$IDLE" = 0 ]; then
@@ -1184,56 +898,28 @@ write_summary() {
             echo "    INTERRUPTED at ${at:-0}/$n"
         fi
         echo "    $(checks_line "$RES/$name.checks.txt")   ($RES/$name.checks.txt)"
-        if [[ " ladder-pilot ladder-l0 ladder-l1 ladder-l2 ladder2-pilot ladder2-l0 ladder2-l1 ladder2-l2 " == *" $b "* ]] && [ -s "$RES/$name.json" ]; then
-            # shellcheck disable=SC2046
-            cov="$(python3 benchmark/score/single_level/levels_select.py --coverage "$RES/$name.json" $(labels "$b") 2>/dev/null)"
-            echo "    $(head -1 <<<"${cov:-no window coverage}")"
-            ck="$(sed -n '1s/.* in \([0-9]*\)\/\([0-9]*\) runs$/\1 \2/p' <<<"$cov")"
-            if [ "$ONE_ROUND" = 1 ]; then
-                bad_arms="$(awk 'NR > 1 && $2 ~ /^0\/[1-9]/ { printf "%s%s", s, $1; s = ", " }' <<<"$cov")"
-                if [ -z "$ck" ] || [ "${ck#* }" = 0 ]; then
-                    ATTN[$b]=1
-                    echo "    ONE-ROUND NOT OK -- $b: no coverage (${ck:-unreadable})"
-                elif [ -n "$bad_arms" ]; then
-                    ATTN[$b]=1
-                    echo "    ONE-ROUND NOT OK -- $b: coverage 0 for $bad_arms"
-                fi
-            fi
-        fi
         if ! is_rhizo "$b" && probe_trouble "$RES/$name.checks.txt"; then
             ATTN[$b]=1
             echo "    PROBES NEED ATTENTION"
         fi
         if [ -z "${ABORT1[$b]:-}" ] && [ "${at:-0}" -ge "$n" ]; then
             case "$b" in
-                r1|r2|r4|r4b|r5|r6-nested|r6-single|r7-a|r7-b|rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom) verdicts "$RES/$name.score.txt"; echo "    score: $RES/$name.score.txt";;
-                r4-pilot|r4b-pilot|r5-pilot|ladder-pilot|ladder2-pilot) verdicts "$RES/$name.selection"; echo "    selection: $RES/$name.selection";;
+                rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom) verdicts "$RES/$name.score.txt"; echo "    score: $RES/$name.score.txt";;
             esac
         elif [ -n "${ABORT1[$b]:-}" ]; then
-            case "$b" in r1|r2|r4|r4b|r5|r6-nested|r6-single|r7-a|r7-b|rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom|r4-pilot|r4b-pilot|r5-pilot|ladder-pilot|ladder2-pilot) echo "    no verdict: stopped after round 1";; esac
+            case "$b" in rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom) echo "    no verdict: stopped after round 1";; esac
         elif [[ "${STATUS[$b]:-}" != "NOT RUN"* ]]; then
-            case "$b" in r1|r2|r4|r4b|r5|r6-nested|r6-single|r7-a|r7-b|rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom|r4-pilot|r4b-pilot|r5-pilot|ladder-pilot|ladder2-pilot) echo "    no verdict: interrupted ${at:-0}/$n";; esac
+            case "$b" in rhizo|rhizo-nogpu|rhizo-drift|rhizo-drift-nogpu|rhizo-headroom) echo "    no verdict: interrupted ${at:-0}/$n";; esac
         fi
     done
-    if planned r3-single || planned r3-nested; then
-        echo "R3  ${PFX}pc-r3 vs ${PFX}pcn-r3  $([ -n "${SCORED[r3]:-}" ] && echo scored || echo "NOT SCORED")"
-        [ -n "${SCORED[r3]:-}" ] && verdicts "$RES/${PFX}pc-r3.score.txt"
-    fi
-    for lk in levels levels2; do
-        { [ "$lk" = levels ] && levels1_planned; } || { [ "$lk" = levels2 ] && levels2_planned; } || continue
-        lv "$lk"; read -ra lrn <<<"$LVR"
-        echo "$([ "$lk" = levels ] && echo LEVELS || echo LEVELS2)  ${PFX}${lrn[0]}, ${PFX}${lrn[1]}, ${PFX}${lrn[2]}  $([ -n "${SCORED[$lk]:-}" ] && echo scored || echo "NOT SCORED")"
-        [ -n "${SCORED[$lk]:-}" ] && grep -E '^(scored at|ONE-ROUND|L[012] .*VOID|LAD[1-4] |  guard LAD|guard (load|saturation) |  L[012]: the injection window|verdicts  )' "$RES/${PFX}$LVO.score.txt" 2>/dev/null | sed 's/^/    /'
-        [ -n "${SCORED[$lk]:-}" ] && echo "    score: $RES/${PFX}$LVO.score.txt"
-    done
     echo
-    k=0; for b in "${PLAN[@]}" r3 levels levels2 idle; do [ -n "${ATTN[$b]:-}" ] && k=$((k + 1)); done
+    k=0; for b in "${PLAN[@]}" idle; do [ -n "${ATTN[$b]:-}" ] && k=$((k + 1)); done
     echo "finished: $(date '+%F %T %z')"
     if [ "$k" = 0 ] && [ -z "${1:-}" ]; then echo "run_batches: all batches complete"; else echo "run_batches: $((k > 0 ? k : 1)) batch(es) need attention"; fi
   } > "$SUM/summary.txt"
   say ""; cat "$SUM/summary.txt"
 }
-VM_UP=0; SUMMARY_DONE=0; L1_REASON=""; L1_CRASH=""; NESTED_B=r3-nested
+VM_UP=0; SUMMARY_DONE=0; L1_REASON=""; L1_CRASH=""; NESTED_B=preview-l2
 vm_down() {
     [ "$VM_UP" = 1 ] || return 0
     local log="$1"
@@ -1294,10 +980,9 @@ vm_remove_copied() {
 l1_steps() {
     local b="$1" log="$2" name="$PFX${NAME[$1]}" lab n; lab="$(labels "$1")"; n="$(reps "$1")"
     local rj="results/experiments/$name.json" sha="$HEAD_SHA" rc
-    local tag=r3n; [ "$b" = ladder-l2 ] && tag=ld2; [ "$b" = ladder2-l2 ] && tag=lb2; [ "$b" = r5-pilot ] && tag=r5p; [ "$b" = r5 ] && tag=r5; [ "$b" = r6-nested ] && tag=r6n; [ "$b" = r7-a ] && tag=r7a; [ "$b" = r7-b ] && tag=r7b; [ "$b" = preview-l2 ] && tag=pv2
-    local cap="$L1_BATCH_S"; [ "$b" = preview-l2 ] && [ "$ONE_ROUND" = 0 ] && cap=43200
+    local cap="$L1_BATCH_S"
     local share=0
-    local vmlog=build/run_batches-$tag.log vmrc=build/run_batches-$tag.rc envs="${ONE_ROUND_ENV[*]}"
+    local vmlog=build/run_batches-pv2.log vmrc=build/run_batches-pv2.rc envs="${ONE_ROUND_ENV[*]}"
     L1_REASON=""
     VM_UP=1
     step "$log" timeout --foreground -k 5 120 "${L1BOOT[@]}" || return 1
@@ -1308,15 +993,6 @@ l1_steps() {
     step "$log" timeout --foreground -k 5 600 "${SSH[@]}" "bash /tmp/vm_sync.sh /tmp/tempo-head.bundle $sha ~/tempo" || return 1
     [ "$ONE_ROUND" = 1 ] && { step "$log" timeout --foreground -k 5 60 "${SSH[@]}" "cd ~/tempo && ls -d results/experiments/one-round-* 2>/dev/null; rm -rf results/experiments/one-round-*" || return 1; }
     vm_remove_copied "$b" "$log"
-    if [ "$b" = ladder-l2 ] || [ "$b" = ladder2-l2 ]; then
-        lv "$b"
-        step "$log" timeout --foreground -k 5 60 "${SSH[@]}" "mkdir -p tempo/results/experiments" || return 1
-        step "$log" timeout --foreground -k 5 600 "${SCP[@]}" "$RES/${PFX}$LVP.selection" "$RES/${PFX}$LVP.json" tempo@127.0.0.1:tempo/results/experiments/ || return 1
-    fi
-    if [ "$b" = r5 ]; then
-        step "$log" timeout --foreground -k 5 60 "${SSH[@]}" "mkdir -p tempo/results/experiments" || return 1
-        step "$log" timeout --foreground -k 5 600 "${SCP[@]}" "$RES/${PFX}pcn-r5-pilot.selection" "$RES/${PFX}pcn-r5-pilot.json" tempo@127.0.0.1:tempo/results/experiments/ || return 1
-    fi
     step "$log" timeout --foreground -k 5 180 "${SSH[@]}" "sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service && sudo systemctl stop apt-daily.service apt-daily-upgrade.service; rc=\$?; echo \"active: \$(systemctl is-active apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service apt-daily.service apt-daily-upgrade.service | paste -sd' ' -)\"; exit \$rc" \
         || { say "    VM apt stop failed"; ATTN[$b]=1; }
     local hk vk
@@ -1441,225 +1117,12 @@ nested_batch() {
     fi
 }
 
-r4_batch() {
-    local b=r4 name="${PFX}pc-r4" lab; lab="$(labels r4)"
-    local json="$RES/$name.json" log="$SUM/r4.log" pj="$RES/${PFX}pc-r4-pilot.json"
-    local sel="$RES/${PFX}pc-r4-pilot.selection" d
-    LOGOF[$b]="$log"
-    say ""; say "== $b ($name, pilot duty) =="
-    [ "$DRY" = 1 ] || : > "$log"
-    say "[$(date +%T)] + python3 benchmark/batches/per_run_checks.py --attempted $json $REPEATS"
-    if finished "$json"; then
-        STATUS[$b]="SKIPPED (done earlier)"
-        say "    $([ "$DRY" = 1 ] && echo "would skip" || echo skipping): ${CMDPFX[*]:+${CMDPFX[*]} }${PCB[*]} $b"
-    else
-        if [ "$DRY" = 0 ]; then
-            if ! finished "$pj" "$PILOT_REPEATS"; then
-                STATUS[$b]="NOT RUN (pilot incomplete)"; ATTN[$b]=1; NORUN[$b]=1
-                say "    not run: pilot incomplete"; return 0
-            fi
-            if [ "$SELBAD" = 1 ]; then
-                STATUS[$b]="FAILED ($sel != pilot)"; ATTN[$b]=1; NORUN[$b]=1
-                say "    not run: selection != pilot"; return 0
-            fi
-            d="$(sed -n 's/^selected_duty=//p' "$sel" 2>/dev/null | tail -1)"
-            if [ "$d" = none ]; then
-                reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-                STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($sel)"
-                NORUN[$b]=1; say "    not run: no duty selected"; return 0
-            fi
-            if [ -z "$d" ]; then
-                STATUS[$b]="FAILED (no selection: $sel)"; ATTN[$b]=1; NORUN[$b]=1
-                say "    not run: no selection at $sel"; return 0
-            fi
-            say "    duty $d"
-        fi
-        if [ -z "$PFX" ] && ! step "$log" python3 benchmark/score/single_level/r4.py --keep-r2-runs "$RES"; then
-            STATUS[$b]="FAILED (keep-r2-runs failed)"; ATTN[$b]=1; NORUN[$b]=1
-            say "    keep-r2-runs failed"; return 0
-        fi
-        if ! move_interrupted_batch "$b" "$log"; then
-            STATUS[$b]="FAILED (set-aside failed)"; ATTN[$b]=1; NORUN[$b]=1
-            say "    set-aside failed: $b not run"; return 0
-        fi
-        step "$log" "${CMDPFX[@]}" "${PCB[@]}" "$b"; local rc=$?
-        if [ "$DRY" = 1 ] && [ "$TESTRUN" = 0 ]; then
-            batches_dry "$b"
-        fi
-        batch_status "$b" "$rc"
-    fi
-    step_to "$RES/$name.checks.txt" "$log" python3 benchmark/batches/per_run_checks.py "$json" $lab
-    score_host "$b" "$json" "$log"
-}
-
-r4b_batch() {
-    local b=r4b name="${PFX}pc-r4b" lab
-    local json="$RES/$name.json" log="$SUM/r4b.log" pj="$RES/${PFX}pc-r4b-pilot.json"
-    local sel="$RES/${PFX}pc-r4b-pilot.selection" da db reason
-    LOGOF[$b]="$log"
-    say ""; say "== $b ($name, pilot loads) =="
-    [ "$DRY" = 1 ] || : > "$log"
-    say "[$(date +%T)] + python3 benchmark/batches/per_run_checks.py --attempted $json $REPEATS"
-    if finished "$json"; then
-        STATUS[$b]="SKIPPED (done earlier)"
-        say "    $([ "$DRY" = 1 ] && echo "would skip" || echo skipping): ${CMDPFX[*]:+${CMDPFX[*]} }${PCB[*]} $b"
-    else
-        if [ "$DRY" = 0 ]; then
-            if ! finished "$pj" "$R4B_PILOT_REPEATS"; then
-                STATUS[$b]="NOT RUN (pilot incomplete)"; ATTN[$b]=1; NORUN[$b]=1
-                say "    not run: pilot incomplete"; return 0
-            fi
-            if [ "$R4BSELBAD" = 1 ]; then
-                STATUS[$b]="FAILED ($sel != pilot)"; ATTN[$b]=1; NORUN[$b]=1
-                say "    not run: selection != pilot"; return 0
-            fi
-            da="$(sed -n 's/^selected_duty_a=//p' "$sel" 2>/dev/null | tail -1)"
-            db="$(sed -n 's/^selected_duty_b=//p' "$sel" 2>/dev/null | tail -1)"
-            if [ "$da" = none ]; then
-                reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-                STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($sel)"
-                NORUN[$b]=1; say "    not run: no load A"; return 0
-            fi
-            if [ -z "$da" ]; then
-                STATUS[$b]="FAILED (no selection: $sel)"; ATTN[$b]=1; NORUN[$b]=1
-                say "    not run: no selection at $sel"; return 0
-            fi
-            say "    load A $da, load B ${db:-none}"
-        fi
-        r4b_labels
-        if ! move_interrupted_batch "$b" "$log"; then
-            STATUS[$b]="FAILED (set-aside failed)"; ATTN[$b]=1; NORUN[$b]=1
-            say "    set-aside failed: $b not run"; return 0
-        fi
-        step "$log" "${CMDPFX[@]}" "${PCB[@]}" "$b"; local rc=$?
-        if [ "$DRY" = 1 ] && [ "$TESTRUN" = 0 ]; then
-            batches_dry "$b"
-        fi
-        batch_status "$b" "$rc"
-    fi
-    r4b_labels; lab="$(labels r4b)"
-    step_to "$RES/$name.checks.txt" "$log" python3 benchmark/batches/per_run_checks.py "$json" $lab
-    score_host "$b" "$json" "$log"
-}
-
-r5_pilot_batch() {
-    nested_batch r5-pilot
-    score_host r5-pilot "$RES/${PFX}pcn-r5-pilot.json" "${LOGOF[r5-pilot]}"
-}
-r5_batch() {
-    local b=r5 name="${PFX}pcn-r5" pj="$RES/${PFX}pcn-r5-pilot.json"
-    local sel="$RES/${PFX}pcn-r5-pilot.selection" d reason
-    if [ "$DRY" = 0 ] && ! finished "$RES/$name.json"; then
-        if ! finished "$pj" "$R5_PILOT_REPEATS"; then
-            STATUS[$b]="NOT RUN (pilot incomplete)"; ATTN[$b]=1; NORUN[$b]=1
-            say ""; say "== $b: not run -- pilot incomplete =="; return 0
-        fi
-        if [ "$R5SELBAD" = 1 ]; then
-            STATUS[$b]="FAILED ($sel != pilot)"; ATTN[$b]=1; NORUN[$b]=1
-            say ""; say "== $b: not run -- $sel != pilot =="; return 0
-        fi
-        d="$(sed -n 's/^selected_duty=//p' "$sel" 2>/dev/null | tail -1)"
-        if [ "$d" = none ]; then
-            reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-            STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($sel)"; NORUN[$b]=1
-            say ""; say "== $b: not run -- no duty selected =="; return 0
-        fi
-        if [ -z "$d" ]; then
-            STATUS[$b]="FAILED (no selection: $sel)"; ATTN[$b]=1; NORUN[$b]=1
-            say ""; say "== $b: not run -- no selection at $sel =="; return 0
-        fi
-    fi
-    nested_batch r5
-    score_host r5 "$RES/$name.json" "${LOGOF[r5]}"
-}
-
-score_r3() {
-    local s="$RES/${PFX}pc-r3.json" n="$RES/${PFX}pcn-r3.json" log="$SUM/r3.log" ss sn
-    say ""; say "== R3 score =="
-    if [ "$DRY" = 0 ] && { ! finished "$s" || ! finished "$n"; }; then
-        say "    R3 not scored: $(finished "$s" || echo "$s ")$(finished "$n" || echo "$n ")incomplete"
-        { planned r3-single || planned r3-nested; } && ATTN[r3]=1
-        return 0
-    fi
-    [ "$DRY" = 1 ] || : > "$log"
-    scoring_copy "$s" "$log"; ss="$SRC"; scoring_copy "$n" "$log"; sn="$SRC"
-    if step_to "$RES/${PFX}pc-r3.score.txt" "$log" python3 benchmark/score/single_level/r1_r3.py r3 "$ss" "$sn"; then
-        SCORED[r3]=1
-        [ "$DRY" = 1 ] || { [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $s $n (stripped)" "$RES/${PFX}pc-r3.score.txt"; }
-        stamp_score "$RES/${PFX}pc-r3.score.txt"
-    else ATTN[r3]=1; fi
-}
-
-levels_may_run() {
-    lv "$1"
-    local b="$1" pj="$RES/${PFX}$LVP.json" sel="$RES/${PFX}$LVP.selection" d reason k="$LVK" doc="$LVD"
-    [ "$DRY" = 1 ] && return 0
-    finished "$RES/$PFX${NAME[$b]}.json" && return 0
-    if ! finished "$pj" "$PILOT_REPEATS"; then
-        STATUS[$b]="NOT RUN (pilot incomplete)"; ATTN[$b]=1; NORUN[$b]=1
-        say ""; say "== $b: not run -- pilot incomplete =="; return 1
-    fi
-    if [ "${LSELBAD[$k]}" = 1 ]; then
-        STATUS[$b]="FAILED ($sel != pilot)"; ATTN[$b]=1; NORUN[$b]=1
-        say ""; say "== $b: not run -- $sel != pilot =="; return 1
-    fi
-    d="$(sed -n 's/^selected_duty=//p' "$sel" 2>/dev/null | tail -1)"
-    if [ "$d" = none ]; then
-        reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-        STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($doc; $sel)"; NORUN[$b]=1
-        say ""; say "== $b: not run -- no duty selected =="; return 1
-    fi
-    if [ -z "$d" ]; then
-        STATUS[$b]="FAILED (no selection: $sel)"; ATTN[$b]=1; NORUN[$b]=1
-        say ""; say "== $b: not run -- no selection at $sel =="; return 1
-    fi
-    return 0
-}
-
-score_levels() {
-    local key="$1"; lv "$key"; set -- $LVR
-    local a="$RES/${PFX}$1.json" b="$RES/${PFX}$2.json" c="$RES/${PFX}$3.json"
-    local log="$SUM/$key.log" out="$RES/${PFX}$LVO.score.txt" rc d vf="$LVS"
-    d="$(sed -n 's/^selected_duty=//p' "$RES/${PFX}$LVP.selection" 2>/dev/null | tail -1)"
-    say ""; say "== $key score =="
-    if [ "$DRY" = 0 ] && [ "$d" = none ]; then
-        say "    levels not scored: no duty"
-        return 0
-    fi
-    [ "$DRY" = 1 ] && [ -z "$d" ] && d="<duty>"
-    if [ "$DRY" = 0 ] && { ! finished "$a" || ! finished "$b" || ! finished "$c"; }; then
-        say "    levels not scored: $(for f in "$a" "$b" "$c"; do finished "$f" || printf '%s ' "$f"; done)incomplete"
-        ATTN[$key]=1
-        return 0
-    fi
-    [ "$DRY" = 1 ] || : > "$log"
-    step_to "$out" "$log" python3 benchmark/score/single_level/levels.py "$a" "$b" "$c" --duty "$d" $vf ${PFX:+--prefix "$PFX"} $RB_LR; rc=$?
-    if [ "$rc" = 0 ]; then SCORED[$key]=1
-    elif [ "$rc" = 4 ] && [ "$ONE_ROUND" = 1 ]; then SCORED[$key]=1; say "    levels VOID"
-    elif [ "$rc" = 4 ]; then SCORED[$key]=1; ATTN[$key]=1; say "    levels VOID"
-    else ATTN[$key]=1; say "    levels scoring failed"; fi
-    [ "$DRY" = 1 ] || [ ! -e "$out" ] || { [ "$ONE_ROUND" = 1 ] && sed -i "1i ONE-ROUND: $a $b $c" "$out"; }
-    stamp_score "$out"
-}
-
 for b in "${PLAN[@]}"; do
     case "$b" in
-        ladder-l0|ladder-l1|ladder2-l0|ladder2-l1) levels_may_run "$b" && host_batch "$b";;
-        ladder-l2|ladder2-l2) levels_may_run "$b" && nested_batch "$b";;
-        r3-nested) nested_batch "$b";;
-        r4) r4_batch;;
-        r4b) r4b_batch;;
-        r5-pilot) r5_pilot_batch;;
-        r6-nested) nested_batch r6-nested; score_host r6-nested "$RES/${PFX}pcn-r6.json" "${LOGOF[r6-nested]}";;
-        r7-a|r7-b) nested_batch "$b"; score_host "$b" "$RES/$PFX${NAME[$b]}.json" "${LOGOF[$b]}";;
         preview-l2) nested_batch "$b";;
-        r5) r5_batch;;
         *) host_batch "$b";;
     esac
 done
-{ planned r3-single || planned r3-nested; } && score_r3
-levels1_planned && score_levels levels
-levels2_planned && score_levels levels2
 
 if [ "$DRY" = 1 ]; then
     say ""; say "run_batches: dry run: $SUM/summary.txt"
@@ -1673,7 +1136,6 @@ if [ "$REMEASURE" = 1 ]; then
     done
 fi
 [ "$IDLED" = 1 ] && user_restore
-r4b_planned && r4b_labels
 write_summary
 tail -1 "$SUM/summary.txt" | grep -q "all batches complete" && exit 0
 exit 1

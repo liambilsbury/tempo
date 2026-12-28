@@ -13,8 +13,7 @@ USAGE = """usage: per_run_checks.py <paired.json> <label...>
        per_run_checks.py --attempted <paired.json> <n>
        per_run_checks.py --status <paired.json> <n> <label...>
        per_run_checks.py --complete <paired.json> <n> <label...>
-       per_run_checks.py --strip-prefix <prefix> <in.json> <out.json>
-       per_run_checks.py --r2-ratio <paired.json>"""
+       per_run_checks.py --strip-prefix <prefix> <in.json> <out.json>"""
 COLS = ("run", "exclusive", "exclusive_end", "off_pin_busy_cpus", "probe_covers_inject",
         "probe_lost", "hit", "topology", "kernel_image_preempt", "probe", "leftover_ipi_probes")
 
@@ -72,26 +71,6 @@ def strip_prefix(prefix, src, dst):
     return 0
 
 
-def r2_ratio(path):
-    sys.path.insert(0, str(ROOT))
-    from benchmark.score.nested.quality_shedding import ARMS, arm_median
-    d = load(path)
-    if d is None:
-        print("R2 ratio adaptive / fixed-hi-probe over_deadline_frac: - no batch")
-        return 0
-    kept = [r for r in d["rounds"] if isinstance(r, dict)
-            and all(isinstance(r.get(a), dict) and r[a].get("hit") for a in ARMS)]
-    ad = arm_median(kept, "adaptive", "over_deadline_frac") if kept else None
-    pr = arm_median(kept, "fixed-hi-probe", "over_deadline_frac") if kept else None
-    if ad is None or pr is None or not pr:
-        print(f"R2 ratio adaptive / fixed-hi-probe over_deadline_frac: - "
-              f"kept={len(kept)} {ad} / {pr}")
-        return 0
-    print(f"R2 ratio adaptive / fixed-hi-probe over_deadline_frac: {ad} / {pr} = {ad / pr:.3f} "
-          f"kept={len(kept)}")
-    return 0
-
-
 def main(argv):
     if len(argv) == 3 and argv[0] == "--attempted":
         d = load(argv[1])
@@ -121,8 +100,6 @@ def main(argv):
         return 0 if d is not None and complete_rounds(d, labels) >= n else 1
     if len(argv) == 4 and argv[0] == "--strip-prefix":
         return strip_prefix(*argv[1:])
-    if len(argv) == 2 and argv[0] == "--r2-ratio":
-        return r2_ratio(argv[1])
     if len(argv) < 2 or argv[0].startswith("--"):
         print(USAGE, file=sys.stderr)
         return 2
