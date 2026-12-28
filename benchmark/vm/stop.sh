@@ -3,7 +3,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit
 PIDFILE="${1:-build/vm/qemu.pid}"; WAIT_S="${2:-120}"
 PAT='-name tempo-l1'
-is_l1() { [ -n "${PID:-}" ] && [ -r "/proc/$PID/cmdline" ] && tr '\0' ' ' < "/proc/$PID/cmdline" | grep -qF -- "$PAT"; }
+is_l1() { [ -n "${PID:-}" ] && [ -r "/proc/$PID/cmdline" ] && grep -qF -- "$PAT" < <(tr '\0' ' ' < "/proc/$PID/cmdline"); }
 PID="$(tr -dc '0-9' < "$PIDFILE" 2>/dev/null)"
 if [ -z "$PID" ]; then echo "stop_vm: no pid"; exit 0; fi
 for ((i = 0; i < WAIT_S; i++)); do is_l1 || { echo "stop_vm: exited"; exit 0; }; sleep 1; done

@@ -99,7 +99,7 @@ cleanup() {
         rm -rf "$OUT"; return 0
     fi
     (( STARTED )) || return 0
-    [[ "$SAMPLER" =~ ^[0-9]+$ ]] && tr '\0' ' ' <"/proc/$SAMPLER/cmdline" 2>/dev/null | grep -q 'rhizo/run[.]sh' && kill "$SAMPLER" 2>/dev/null
+    [[ "$SAMPLER" =~ ^[0-9]+$ ]] && grep -q 'rhizo/run[.]sh' < <(tr '\0' ' ' <"/proc/$SAMPLER/cmdline" 2>/dev/null) && kill "$SAMPLER" 2>/dev/null
     A "$STOP_BODY" >/dev/null 2>&1
     [[ "$PF_PIDS" =~ ^[0-9]+( [0-9]+)*$ ]] && A "for p in $PF_PIDS; do if tr '\\0' ' ' < /proc/\$p/cmdline 2>/dev/null | grep -q -- '-c $PF_CONFIG_RE'; then kill -TERM \$p; fi; done" >/dev/null 2>&1
     [[ "$GUEST_CPU_LOAD_PID" =~ ^[0-9]+$ ]] && G "if tr '\\0' ' ' < /proc/$GUEST_CPU_LOAD_PID/cmdline 2>/dev/null | grep -q '^$GUEST_CPU_LOAD '; then kill $GUEST_CPU_LOAD_PID; fi" >/dev/null 2>&1

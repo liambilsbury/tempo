@@ -148,7 +148,7 @@ def dry_run(args, conds, topo, unpublished):
     n = args.repeats * len(conds)
     print(f"paired: dry run -- {args.repeats} x {len(conds)} = {n} runs -> {args.out}")
     for q in dict.fromkeys(prereq):
-        print(f"paired: host prerequisite you supply -- {q}")
+        print(f"paired: host check failed: {q}")
     for b in bad:
         print(f"paired: REFUSED -- {b}", file=sys.stderr)
     return 1 if bad else 0

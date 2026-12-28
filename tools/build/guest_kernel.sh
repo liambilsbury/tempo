@@ -85,7 +85,7 @@ required=("${preempt_required[@]}" EXPERT VIRTIO VIRTIO_PCI VIRTIO_BLK VIRTIO_CO
 [ "$DRY" = 1 ] && { echo "variant: $VARIANT"; deltas; echo "required: ${required[*]}"; echo "forbidden: ${forbidden[*]}"; exit 0; }
 
 measuring() {
-    ps -eo comm= | grep -qE '^(qemu-system|pipeline$)' && return 0
+    grep -qE '^(qemu-system|pipeline$)' < <(ps -eo comm=) && return 0
     ps -eo comm=,args= | awk '$1 ~ /^python3/ && /benchmark\/(paired|experiment)/ {found=1}
                               END {exit !found}' && return 0
     return 1

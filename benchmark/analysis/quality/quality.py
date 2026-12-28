@@ -220,7 +220,7 @@ def main():
         print(f"quality: dry run -- reps={a.reps} slopes={a.slopes} acts={a.acts} stim={a.stim} "
               f"check-stim={a.check_stim} block={a.block}")
         if not BIN.exists():
-            print(f"quality: host prerequisite you supply -- {BIN} not built")
+            print(f"quality: host check failed: {BIN} not built")
         return 1 if bad else 0
     if not BIN.exists():
         raise SystemExit(f"quality: {BIN} not built")

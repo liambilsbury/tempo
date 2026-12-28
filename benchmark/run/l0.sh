@@ -34,27 +34,27 @@ while [ $# -gt 0 ]; do
         --block) BLOCK="$2"; shift 2;;
         --block-ns) BLOCKNS="$2"; shift 2;;
         -h|--help) usage; exit 0;;
-        *) echo "run_l0: unknown argument '$1'" >&2; exit 2;;
+        *) echo "unknown argument '$1'" >&2; exit 2;;
     esac
 done
-[ -n "$OUTDIR" ] || { echo "run_l0: no --outdir" >&2; exit 2; }
+[ -n "$OUTDIR" ] || { echo "no --outdir" >&2; exit 2; }
 IFS=, read -ra P <<<"$PIN"
-[ "${#P[@]}" -ge 4 ] || { echo "run_l0: refusing -- --pin '${PIN:-none}' < 4 cores" >&2; exit 2; }
+[ "${#P[@]}" -ge 4 ] || { echo "refusing -- --pin '${PIN:-none}' < 4 cores" >&2; exit 2; }
 L0_MEMLOCK_KIB=8192
 ML="$(ulimit -l)"
 if [ "$ML" != unlimited ] && [ "$ML" -lt "$L0_MEMLOCK_KIB" ]; then
-    echo "run_l0: refusing -- memlock ${ML} < ${L0_MEMLOCK_KIB} KiB" >&2
+    echo "refusing -- memlock ${ML} < ${L0_MEMLOCK_KIB} KiB" >&2
     exit 2
 fi
 BIN="${TEMPO_L0_BIN:-$ROOT/build/l2/bin/pipeline}"
 [ -x "$BIN" ] || bash tools/build/make_image.sh >/dev/null
-[ -x "$BIN" ] || { echo "run_l0: no $BIN" >&2; exit 2; }
+[ -x "$BIN" ] || { echo "no $BIN" >&2; exit 2; }
 [ "$TIMEOUT" -eq 0 ] && TIMEOUT=$(( FRAMES * PERIOD / 1000000000 + 180 ))
 
 mkdir -p "$OUTDIR"
 LOGS="$OUTDIR/l0-logs"; rm -rf "$LOGS"; mkdir -p "$LOGS"
 rm -f "$OUTDIR/stages.pid" "$OUTDIR/ready" "$OUTDIR/telemetry.bin" "$OUTDIR/header.txt"
-SHM="$(mktemp -d /dev/shm/tempo-l0-XXXXXX)" || { echo "run_l0: no shm dir" >&2; exit 2; }
+SHM="$(mktemp -d /dev/shm/tempo-l0-XXXXXX)" || { echo "no shm dir" >&2; exit 2; }
 export MILK_SHM_DIR="$SHM"
 
 PREEMPT="$(grep -oE 'PREEMPT_RT|PREEMPT_DYNAMIC|PREEMPT|VOLUNTARY' /proc/version | head -1)"
@@ -70,7 +70,7 @@ PREEMPT="$(grep -oE 'PREEMPT_RT|PREEMPT_DYNAMIC|PREEMPT|VOLUNTARY' /proc/version
 steal() { awk '/^cpu /{print $9}' /proc/stat; }
 STEAL_B="$(steal)"
 COMMON=(--tag l0 --frames "$FRAMES" --period-ns "$PERIOD")
-ours() { [ -d "/proc/$1" ] && tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qF -- "$BIN --stage"; }
+ours() { [ -d "/proc/$1" ] && grep -qF -- "$BIN --stage" < <(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null); }
 stop_stages() {
     local p
     for p in "${PIDS[@]}"; do ours "$p" && kill -TERM "$p" 2>/dev/null; done
@@ -109,7 +109,7 @@ grep -q 'downstream_ready=1' "$LOGS/sensor.log" 2>/dev/null && : > "$OUTDIR/read
 RC=""
 while kill -0 "$SPID" 2>/dev/null; do
     if [ $((SECONDS - T0)) -ge "$TIMEOUT" ]; then
-        echo "run_l0: timeout ${TIMEOUT}s" >&2
+        echo "timeout ${TIMEOUT}s" >&2
         stop_stages; RC=124; break
     fi
     sleep 0.2
@@ -130,7 +130,7 @@ BAD=""
 for i in "${!RCS[@]}"; do [ "${RCS[$i]}" != 0 ] && BAD="${BAD:+$BAD; }a stage exited ${RCS[$i]}"; done
 if [ -n "$BAD" ] && [ -f "$OUTDIR/telemetry.bin" ]; then
     mv -f "$OUTDIR/telemetry.bin" "$OUTDIR/telemetry.rejected"
-    echo "run_l0: failed: $BAD" >&2
+    echo "failed: $BAD" >&2
 fi
 SZ=0; [ -f "$OUTDIR/telemetry.bin" ] && SZ=$(stat -c %s "$OUTDIR/telemetry.bin")
 {
@@ -160,11 +160,11 @@ SZ=0; [ -f "$OUTDIR/telemetry.bin" ] && SZ=$(stat -c %s "$OUTDIR/telemetry.bin")
     echo "END"
 } > "$OUTDIR/header.txt"
 
-echo "run_l0: $LABEL  pin=$PIN frames=$FRAMES sched=$SCHED prio=$PRIO rc=$RC"
+echo "$LABEL  pin=$PIN frames=$FRAMES sched=$SCHED prio=$PRIO rc=$RC"
 if [ "$SZ" -gt 0 ]; then
-    echo "run_l0: frames=$((SZ / 72))"
+    echo "frames=$((SZ / 72))"
 else
-    echo "run_l0: NO RECORDS" >&2
+    echo "NO RECORDS" >&2
     exit 1
 fi
 [ "$RC" = 0 ] && [ -z "$BAD" ] || exit 1

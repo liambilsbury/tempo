@@ -8,31 +8,31 @@ case "${1:-}" in
     *) PINS="$HOST_PINS";;
 esac
 KDIR="${TEMPO_BATCHES_KERNEL_DIR:-build}"
-num() { [[ "$2" =~ ^[0-9]+$ ]] || { echo "batches: refusing -- $1='$2' not integer" >&2; exit 2; }; echo "$2"; }
+num() { [[ "$2" =~ ^[0-9]+$ ]] || { echo "refusing -- $1='$2' not integer" >&2; exit 2; }; echo "$2"; }
 REPEATS="$(num TEMPO_BATCHES_REPEATS "${TEMPO_BATCHES_REPEATS:-16}")" || exit 2
 FR="$(num TEMPO_BATCHES_FRAMES "${TEMPO_BATCHES_FRAMES:-6000}")" || exit 2
 SETTLE_S="$(num TEMPO_BATCHES_SETTLE_S "${TEMPO_BATCHES_SETTLE_S:-900}")" || exit 2
 PFX="${TEMPO_BATCHES_PREFIX:-}"
-[[ "$PFX" =~ ^[a-z0-9-]*$ ]] || { echo "batches: refusing -- TEMPO_BATCHES_PREFIX='$PFX'" >&2; exit 2; }
+[[ "$PFX" =~ ^[a-z0-9-]*$ ]] || { echo "refusing -- TEMPO_BATCHES_PREFIX='$PFX'" >&2; exit 2; }
 SETTLE="TEMPO_SETTLE_S=$SETTLE_S TEMPO_SETTLE_LOAD=0.3"
 need() {
     for k in "$@"; do
         [ -f "$KDIR/$k/vmlinuz" ] && continue
-        echo "batches: refusing -- $KDIR/$k/vmlinuz missing" >&2
+        echo "refusing -- $KDIR/$k/vmlinuz missing" >&2
         [ "$DRY" = 1 ] || exit 3
     done
     if [ "${SKIP_VM_CHECK:-0}" != 1 ] && pgrep -f -- '-name tempo-l1' >/dev/null; then
-        echo "batches: refusing -- L1 VM is running" >&2
+        echo "refusing -- L1 VM is running" >&2
         [ "$DRY" = 1 ] || exit 3
     fi
     [ "$DRY" = 1 ] && return 0
-    sudo -n bpftrace --version >/dev/null 2>&1 || { echo "batches: refusing -- no NOPASSWD sudo for bpftrace" >&2; exit 3; }
-    sudo -n -l "$PWD/build/inject" >/dev/null 2>&1 || { echo "batches: refusing -- no NOPASSWD sudo for $PWD/build/inject" >&2; exit 3; }
+    sudo -n bpftrace --version >/dev/null 2>&1 || { echo "refusing -- no NOPASSWD sudo for bpftrace" >&2; exit 3; }
+    sudo -n -l "$PWD/build/inject" >/dev/null 2>&1 || { echo "refusing -- no NOPASSWD sudo for $PWD/build/inject" >&2; exit 3; }
 }
 want_topology() {
     [ "$DRY" = 1 ] && return 0
     t="$(python3 -c "import sys; sys.path.insert(0, '.'); from benchmark import lib; print(lib.host_topology()['topology'])")"
-    [ "$t" = "$1" ] || { echo "batches: refusing -- topology=$t != $1" >&2; exit 3; }
+    [ "$t" = "$1" ] || { echo "refusing -- topology=$t != $1" >&2; exit 3; }
 }
 run() { echo "+ $*"; [ "$DRY" = 1 ] || bash -c "$*"; }
 case "${1:-}" in
@@ -56,7 +56,7 @@ case "${1:-}" in
     want_topology single-level
     RT="${RHIZO_TREE:-}"
     if [ -z "$RT" ]; then
-        echo "batches: refusing -- RHIZO_TREE unset" >&2
+        echo "refusing -- RHIZO_TREE unset" >&2
         [ "$DRY" = 1 ] || exit 3
         RT="<RHIZO_TREE>"
     fi

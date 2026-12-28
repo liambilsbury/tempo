@@ -106,7 +106,7 @@ unrestored() {
     local f
     [ -f "$1/idle/system.state" ] || return 1
     for f in restore.txt restore-reboot.txt; do
-        tail -1 "$1/idle/$f" 2>/dev/null | grep -q '^host restore (.*): OK -- ' && return 1
+        grep -q '^host restore (.*): OK -- ' < <(tail -1 "$1/idle/$f" 2>/dev/null) && return 1
     done
     return 0
 }
@@ -388,7 +388,7 @@ batches_dry() {
     printf '%s\n' "$out" | sed 's/^/    | /'
     [ "$REMEASURE" = 1 ] || return 0
     while IFS= read -r l; do
-        case "$l" in *"batches: refusing"*) grep -qE "$HOSTPAT" <<<"$l" || REPO_REFUSED=1;; esac
+        case "$l" in "refusing -- "*) grep -qE "$HOSTPAT" <<<"$l" || REPO_REFUSED=1;; esac
     done <<<"$out"
     return 0
 }
@@ -529,8 +529,8 @@ REPO_REFUSED=0
 if [ "${#REFUSE[@]}" -gt 0 ]; then
     for r in "${REFUSE[@]}"; do
         if [ "$DRY" = 1 ]; then
-            if [ "$REMEASURE" = 1 ] && grep -qE "$HOSTPAT" <<<"$r"; then echo "run_batches: host prerequisite you supply -- $r"
-            else echo "run_batches: preflight would refuse -- $r"; [ "$REMEASURE" = 1 ] && REPO_REFUSED=1; fi
+            if [ "$REMEASURE" = 1 ] && grep -qE "$HOSTPAT" <<<"$r"; then echo "run_batches: host check failed: $r"
+            else echo "run_batches: preflight failed: $r"; [ "$REMEASURE" = 1 ] && REPO_REFUSED=1; fi
         else echo "run_batches: refusing -- $r" >&2; fi
     done
     [ "$DRY" = 1 ] || exit 3
@@ -1117,5 +1117,5 @@ if [ "$REMEASURE" = 1 ]; then
 fi
 [ "$IDLED" = 1 ] && user_restore
 write_summary
-tail -1 "$SUM/summary.txt" | grep -q "all batches complete" && exit 0
+grep -q "all batches complete" < <(tail -1 "$SUM/summary.txt") && exit 0
 exit 1

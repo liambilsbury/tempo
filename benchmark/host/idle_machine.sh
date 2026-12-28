@@ -262,8 +262,8 @@ latest_unrestored() {
     local st qd base stamp newest="" newest_stamp=""
     while IFS= read -r st; do
         qd="$(dirname "$st")"
-        tail -1 "$qd/restore.txt" 2>/dev/null | grep -q '^host restore (.*): OK -- ' && continue
-        tail -1 "$qd/restore-reboot.txt" 2>/dev/null | grep -q '^host restore (.*): OK -- ' && continue
+        grep -q '^host restore (.*): OK -- ' < <(tail -1 "$qd/restore.txt" 2>/dev/null) && continue
+        grep -q '^host restore (.*): OK -- ' < <(tail -1 "$qd/restore-reboot.txt" 2>/dev/null) && continue
         base="$(basename "$(dirname "$qd")")"
         stamp="${base#run_batches-}"; stamp="${stamp#one-round-}"
         if [ -z "$newest_stamp" ] || [[ "$stamp" > "$newest_stamp" ]]; then newest_stamp="$stamp"; newest="$st"; fi

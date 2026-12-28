@@ -28,7 +28,7 @@ if [ -f src/guest/tempo_steal.ko ]; then
 fi
 
 busybox="$(command -v busybox)"
-file "$busybox" | grep -q 'statically linked' || {
+grep -q 'statically linked' < <(file "$busybox") || {
     echo "make_image: $busybox is not static; the initramfs would need a loader" >&2; exit 1; }
 cp "$busybox" "$OUT/bin/busybox"
 

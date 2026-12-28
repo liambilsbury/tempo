@@ -180,7 +180,7 @@ L2PID=$!
 
 BOOTED=0
 for i in $(seq 1 60); do
-    if ps -eo comm | grep -q qemu; then BOOTED=1; break; fi
+    if grep -q qemu < <(ps -eo comm); then BOOTED=1; break; fi
     sleep 0.5
 done
 echo "experiment: booted=$BOOTED $(echo "$i" | awk '{print $1/2}')s"
@@ -188,7 +188,7 @@ echo "experiment: booted=$BOOTED $(echo "$i" | awk '{print $1/2}')s"
 QPID=""
 for i in $(seq 1 40); do
     for p in $(pgrep qemu-system-x86 2>/dev/null); do
-        if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q "tempo\.label=$LABEL\b"; then
+        if grep -q "tempo\.label=$LABEL\b" < <(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null); then
             QPID="$p"; break
         fi
     done

@@ -59,7 +59,7 @@ def rows(d, labels, runs=RUNS):
 def strip_prefix(prefix, src, dst):
     d = load(src)
     if d is None:
-        print(f"run_checks: {src} not paired", file=sys.stderr)
+        print(f"{src} not paired", file=sys.stderr)
         return 1
     d["rounds"] = [{(k[len(prefix):] if k.startswith(prefix) else k): v for k, v in r.items()}
                    if isinstance(r, dict) else r for r in d["rounds"]]

@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
         --block-ns) BLOCKNS="$2"; shift 2;;
         --trigger) TRIGGER="$2"; shift 2;;
         -h|--help) usage; exit 0;;
-        *) echo "run_l2: unknown argument '$1'" >&2; exit 2;;
+        *) echo "unknown argument '$1'" >&2; exit 2;;
     esac
 done
 
@@ -83,13 +83,13 @@ if [ -z "$KERNEL" ]; then
         sudo chown "$(id -u):$(id -g)" "$KERNEL"
     else
         {
-            echo "run_l2: no image $REL; installed:"
-            ls /usr/lib/modules 2>/dev/null | sed 's/^/run_l2:   /'
+            echo "no image $REL; installed:"
+            ls /usr/lib/modules 2>/dev/null | sed 's/^/  /'
         } >&2
         exit 2
     fi
 fi
-[ -r "$KERNEL" ] || { echo "run_l2: $KERNEL unreadable" >&2; exit 2; }
+[ -r "$KERNEL" ] || { echo "$KERNEL unreadable" >&2; exit 2; }
 
 OUTDIR="${OUTDIR:-$ROOT/build/l2-runs/$LABEL}"
 mkdir -p "$OUTDIR"
@@ -132,8 +132,8 @@ QEMU=(qemu-system-x86_64
       -chardev "socket,id=irq_trigger,path=$TRIGSOCK,server=on,wait=off"
       -device "isa-serial,chardev=irq_trigger")
 
-echo "run_l2: $LABEL  vcpus=$VCPUS pin=${PIN:-none} frames=$FRAMES sched=$SCHED"
-echo "run_l2: kernel $KERNEL_ARM $IMG_REL $IMG_PREEMPT ($KERNEL)"
+echo "$LABEL  vcpus=$VCPUS pin=${PIN:-none} frames=$FRAMES sched=$SCHED"
+echo "kernel $KERNEL_ARM $IMG_REL $IMG_PREEMPT ($KERNEL)"
 
 qemu_cpu_ns() {
     local pid="$1" t
@@ -188,11 +188,11 @@ if [ "$BYTES" -gt 0 ]; then
 fi
 
 if [ "$BYTES" -gt 0 ]; then
-    echo "run_l2: frames=$((BYTES / 72))"
+    echo "frames=$((BYTES / 72))"
 elif grep -q '^mode=quality$' "$OUTDIR/header.txt" 2>/dev/null; then
-    echo "run_l2: tiers=$(grep -c '^tier[0-9]_' "$OUTDIR/header.txt")"
+    echo "tiers=$(grep -c '^tier[0-9]_' "$OUTDIR/header.txt")"
     grep '^tier[0-9]_' "$OUTDIR/header.txt" || true
 else
-    echo "run_l2: NO RECORDS" >&2
+    echo "NO RECORDS" >&2
     exit 1
 fi

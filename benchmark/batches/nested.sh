@@ -10,13 +10,13 @@ usage() { echo "usage: benchmark/batches/nested.sh [--dry-run] <batch> | --list"
 [[ " $BATCHES " == *" $B "* ]] || usage
 RC=0
 topo="$(python3 -c "import sys; sys.path.insert(0, '.'); from benchmark import lib; print(lib.host_topology()['topology'])")"
-[ "$topo" = nested ] || echo "earlier_phase: host prerequisite you supply -- topology=$topo"
+[ "$topo" = nested ] || echo "topology is $topo, expected nested"
 P() { echo "+ $*"; if [ "$DRY" = 1 ]; then "$@" --dry-run || RC=1; else "$@" || RC=1; fi; }
 S() {
     echo "+ $*"
     local f; f="$(grep -oE '(benchmark|tools)/[a-z_0-9/]*\.py' <<<"$*" | head -1)"
     if [ "$DRY" = 1 ]; then
-        [ -f "$f" ] || { echo "earlier_phase: no $f" >&2; RC=1; }
+        [ -f "$f" ] || { echo "no $f" >&2; RC=1; }
     else "$@" || RC=1; fi
 }
 case "$B" in
@@ -44,5 +44,5 @@ quality)
     P python3 benchmark/analysis/quality/quality.py --slopes 2400 --acts 600 --reps 3000
     ;;
 esac
-[ "$DRY" = 1 ] && { [ "$RC" = 0 ] && echo "earlier_phase: plan ok" || echo "earlier_phase: plan FAILS" >&2; }
+[ "$DRY" = 1 ] && { [ "$RC" = 0 ] && echo "plan ok" || echo "plan FAILS" >&2; }
 exit "$RC"

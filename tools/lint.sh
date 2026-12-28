@@ -9,7 +9,7 @@ while IFS= read -r -d '' f; do
         *.sh|*.bash) sh+=("$f") ;;
         *) case "${f##*/}" in
                *.*) ;;
-               *) head -1 "$f" | grep -qE '^#!.*[/ ](ba)?sh([[:space:]]|$)' && sh+=("$f") ;;
+               *) grep -qE '^#!.*[/ ](ba)?sh([[:space:]]|$)' < <(head -1 "$f") && sh+=("$f") ;;
            esac ;;
     esac
 done < <(git ls-files -z)

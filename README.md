@@ -2,7 +2,7 @@
 
 Tempo measures how much of the runtime lost to a hypervisor is visible to a real-time KVM guest. It also includes an imprecise-computation scheduler that reduces deadline misses under CPU load.
 
-The control loop runs at 1 kHz. Four processes (sensor, compute, actuator, and telemetry) pass each frame through [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory. A frame misses its deadline when the actuator receives it more than 1 ms after the sensor timestamp.
+The control loop runs at 1 kHz. Four processes (sensor, compute, actuator, and telemetry) pass each frame through [ImageStreamIO](https://github.com/milk-org/ImageStreamIO) shared memory. A frame misses its deadline when the actuator receives it more than one period after the sensor timestamp.
 
 ### How measurements are done
 
