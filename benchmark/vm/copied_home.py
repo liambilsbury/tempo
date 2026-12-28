@@ -62,39 +62,39 @@ def compare(lines, host, name, labels):
         elif f[0] == "archive" and len(f) == 3:
             archives[f[2]] = f[1]
     host = Path(host)
-    own = re.compile("|".join([re.escape(name) + r"\.partial-.+"] + [re.escape(lab) + r"-r[0-9]+" for lab in labels]))
+    this_run = re.compile("|".join([re.escape(name) + r"\.partial-.+"] + [re.escape(lab) + r"-r[0-9]+" for lab in labels]))
     out = []
     for d in sorted(dirs):
         why = None
         if not SAFE.fullmatch(d):
-            why = "bad name"
-        elif own.fullmatch(d):
-            why = "own"
+            why = "invalid name"
+        elif this_run.fullmatch(d):
+            why = "current batch"
         elif dirs[d]["other"]:
-            why = "irregular file"
+            why = "contains a non-regular file"
         elif not (host / d).is_dir() or (host / d).is_symlink():
-            why = "not on host"
+            why = "missing on host"
         else:
             for rel, want in sorted(dirs[d]["files"].items()):
                 p = host / rel
                 if not p.is_file():
-                    why = f"{rel} not on host"
+                    why = f"{rel} missing on host"
                 elif sha256(p) != want:
-                    why = f"{rel} differs"
+                    why = f"{rel}: sha256 mismatch"
                 if why:
                     break
         out.append(f"keep dir {d}: {why}" if why else f"remove dir {d}")
     for a in sorted(archives):
         copies = sorted(p for p in host.glob(f"*/{a}") if p.is_file()) if SAFE.fullmatch(a) else []
         if not SAFE.fullmatch(a):
-            why = "bad name"
+            why = "invalid name"
         elif a == f"{name}-runs.tgz":
-            why = "own"
+            why = "current batch"
         elif not copies:
-            why = "not on host"
+            why = "missing on host"
         else:
             same = [p for p in copies if sha256(p) == archives[a]]
-            why = None if same else "differs"
+            why = None if same else "sha256 mismatch"
         out.append(f"keep archive {a}: {why}" if why else f"remove archive {a}, same as {same[0]}")
     return out
 

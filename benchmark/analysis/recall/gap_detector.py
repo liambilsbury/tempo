@@ -88,24 +88,24 @@ def one(outdir, gapcpu):
     if not wall or not rt or not gw:
         return None
 
-    outside, own_window = 0, 0
+    outside, window_ns = 0, 0
     ex = parse(Path(outdir) / "exits.txt")
     if ex.get("exit_ns"):
         lo, hi = detector_buckets(ex, gapcpu)
         if lo is not None:
-            own_window = (hi - lo + 1) * BUCKET_NS
+            window_ns = (hi - lo + 1) * BUCKET_NS
             for (b, v, r), ns in ex["exit_ns"].items():
                 if v == gapcpu and lo <= b <= hi:
                     outside += ns
         else:
             t0, t1 = m.get("watched_window_start_ns", 0), m.get("watched_window_end_ns", 0)
             outside = per_vcpu_outside_ns(ex, t0, t1).get(gapcpu, 0)
-            own_window = wall
+            window_ns = wall
 
     return {
         "offcore_frac": max(0.0, (wall - rt) / wall),
-        "outside_frac": (outside / own_window) if (outside and own_window) else 0.0,
-        "outside_window_ns": own_window,
+        "outside_frac": (outside / window_ns) if (outside and window_ns) else 0.0,
+        "outside_window_ns": window_ns,
         "detector_frac": g["gap_sum_ns"] / gw,
         "steal_frac": rd / wall,
         "gap_count": g.get("gap_count", 0),

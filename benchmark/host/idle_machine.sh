@@ -53,7 +53,7 @@ active() { [ "$(sc is-active "$1" 2>/dev/null)" = active ]; }
 put() { { printf '%s\n' "$2" > "$1"; } 2>/dev/null; }
 now() { date '+%F %T %z'; }
 real_host() { [ "$SYS" = /sys ] || [ "$PROC" = /proc ] || [ "${SC[*]}" = systemctl ]; }
-own() { [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$@" 2>/dev/null; return 0; }
+chown_to_user() { [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$@" 2>/dev/null; return 0; }
 
 survey() {
     local c s p
@@ -123,7 +123,7 @@ apply() {
     local i c t v ok=() failed=() moved=0 unmov=0 same=0
     { echo "# idle state v1, applied $(now) by pid $$"; echo "# pins=$PINS vm-cores=$VMC housekeeping=$HK"
       echo "# boot_id=$(cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null || echo unknown)"; } > "$STATE"
-    own "$STATE"
+    chown_to_user "$STATE"
     for t in "${TIMERS[@]}"; do rec timer "$t"; sc stop "$t" >/dev/null 2>&1 && ok+=("$t") || { rec failed timer "$t"; failed+=("stop $t"); }; done
     if [ -n "$IRQB" ]; then rec unit "$IRQB"; sc stop "$IRQB" >/dev/null 2>&1 || { rec failed unit "$IRQB"; failed+=("stop $IRQB"); }; fi
     if [ -n "$SNAPD" ]; then rec unit "$SNAPD"; sc stop "$SNAPD" >/dev/null 2>&1 || { rec failed unit "$SNAPD"; failed+=("stop $SNAPD"); }; fi
@@ -172,7 +172,7 @@ apply() {
         [ "${#failed[@]}" -gt 0 ] && echo "  failed: $(csv "${failed[@]}" | sed 's/,/, /g')"
         echo "  state: $STATE"
     } > "$QD/apply.txt"
-    own "$QD/apply.txt"
+    chown_to_user "$QD/apply.txt"
     [ "$dmok" = 1 ]
 }
 
@@ -183,7 +183,7 @@ restore() {
         local msg
         msg="host restore ($(now), root helper pid $$${WHY:+, $WHY}): FAILED -- unreadable $st"
         echo "$msg"
-        if [ -n "$QD" ]; then echo "$msg" >> "$QD/restore.txt"; own "$QD/restore.txt"; fi
+        if [ -n "$QD" ]; then echo "$msg" >> "$QD/restore.txt"; chown_to_user "$QD/restore.txt"; fi
         return 1
     fi
     while IFS=$'\t' read -r kind a b; do [ "$kind" = failed ] && F["$a $b"]=1; done < "$st"
@@ -230,7 +230,7 @@ restore() {
         out="host restore ($(now), root helper pid $$${WHY:+, $WHY}): FAILED -- $n restored, NOT: $(csv "${bad[@]}" | sed 's/,/, /g')"
     fi
     echo "$out"
-    if [ -n "$QD" ]; then echo "$out" >> "$QD/restore.txt"; own "$QD/restore.txt"; fi
+    if [ -n "$QD" ]; then echo "$out" >> "$QD/restore.txt"; chown_to_user "$QD/restore.txt"; fi
     [ "${#bad[@]}" = 0 ]
 }
 
@@ -240,7 +240,7 @@ finish() {
     [ "$RESTORED" = 1 ] && exit 0
     RESTORED=1; WHY="$1"
     local out rc; out="$(restore "$STATE")"; rc=$?
-    for f in "$SUMMARY" "$LOGF"; do [ -n "$f" ] && { { echo; echo "$out"; } >> "$f"; own "$f"; }; done
+    for f in "$SUMMARY" "$LOGF"; do [ -n "$f" ] && { { echo; echo "$out"; } >> "$f"; chown_to_user "$f"; }; done
     exit "$rc"
 }
 run_alive() {
@@ -295,7 +295,7 @@ case "$CMD" in
         else
             real_host && [ "$(id -u)" != 0 ] && { echo "idle: restore needs root" >&2; exit 2; }
         fi
-        QD="$(dirname "${POS[0]}")"; STATE="${POS[0]}"; WHY="by hand"
+        QD="$(dirname "${POS[0]}")"; STATE="${POS[0]}"; WHY="manual restore"
         [ -w "$QD" ] || QD=""
         restore "$STATE" ;;
     start)
@@ -306,7 +306,7 @@ case "$CMD" in
         A=(watch "$QD" "${POS[1]}" --pins "$PINS" --vm-cores "$VMC"); [ -n "$SUMMARY" ] && A+=(--summary "$SUMMARY"); [ -n "$LOGF" ] && A+=(--log "$LOGF")
         setsid env --default-signal=HUP,INT,TERM bash "$SELF" "${A[@]}" < /dev/null >> "$QD/helper.log" 2>&1 &
         for i in $(seq $((APPLY_WAIT * 10))); do [ -s "$QD/apply.status" ] && break; sleep 0.1; done
-        own "$QD/helper.log"
+        chown_to_user "$QD/helper.log"
         st="$(cat "$QD/apply.status" 2>/dev/null)"
         [ -s "$QD/apply.txt" ] && cat "$QD/apply.txt"
         case "$st" in
@@ -320,13 +320,13 @@ case "$CMD" in
     watch)
         [ "${#POS[@]}" = 2 ] || usage
         QD="${POS[0]}"; STATE="$QD/system.state"
-        echo $$ > "$QD/helper.pid"; own "$QD/helper.pid"
+        echo $$ > "$QD/helper.pid"; chown_to_user "$QD/helper.pid"
         trap 'finish SIGTERM' TERM
         trap 'finish SIGINT' INT
         trap 'finish SIGHUP' HUP
-        if apply; then echo applied > "$QD/apply.status"; own "$QD/apply.status"; cat "$QD/apply.txt"
+        if apply; then echo applied > "$QD/apply.status"; chown_to_user "$QD/apply.status"; cat "$QD/apply.txt"
         else
-            cat "$QD/apply.txt"; echo failed > "$QD/apply.status"; own "$QD/apply.status"
+            cat "$QD/apply.txt"; echo failed > "$QD/apply.status"; chown_to_user "$QD/apply.status"
             finish "display manager not stopped"
         fi
         watch_run "${POS[1]}" ;;
