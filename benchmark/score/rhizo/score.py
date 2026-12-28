@@ -40,15 +40,15 @@ def arrived(f):
 def not_kept(f):
     if not isinstance(f, dict):
         return ["no run"]
-    why = [name for k, name in (("exclusive_start", "busy start"),
+    reason = [name for k, name in (("exclusive_start", "busy start"),
                                 ("exclusive_end", "busy end"),
                                 ("vcpus_pinned_start", "unpinned start"),
                                 ("vcpus_pinned_end", "unpinned end")) if f.get(k) != 1]
     if not arrived(f):
-        why.append("no arrival")
+        reason.append("no arrival")
     if f.get("adpf") == "on" and f.get("sessions_paused") != 0:
-        why.append("hint sessions paused")
-    return why
+        reason.append("hint sessions paused")
+    return reason
 
 
 def rounds_kept(d):

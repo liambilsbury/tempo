@@ -181,7 +181,7 @@ restore() {
     local -A F=()
     if [ ! -r "$st" ]; then
         local msg
-        msg="host restore ($(now), root helper pid $$${WHY:+, $WHY}): FAILED -- unreadable $st"
+        msg="host restore ($(now), root helper pid $$${REASON:+, $REASON}): FAILED -- unreadable $st"
         echo "$msg"
         if [ -n "$QD" ]; then echo "$msg" >> "$QD/restore.txt"; chown_to_user "$QD/restore.txt"; fi
         return 1
@@ -225,20 +225,20 @@ restore() {
     done < <(rows dm)
     local out
     if [ "${#bad[@]}" = 0 ]; then
-        out="host restore ($(now), root helper pid $$${WHY:+, $WHY}): OK -- $n restored from $st"
+        out="host restore ($(now), root helper pid $$${REASON:+, $REASON}): OK -- $n restored from $st"
     else
-        out="host restore ($(now), root helper pid $$${WHY:+, $WHY}): FAILED -- $n restored, NOT: $(csv "${bad[@]}" | sed 's/,/, /g')"
+        out="host restore ($(now), root helper pid $$${REASON:+, $REASON}): FAILED -- $n restored, NOT: $(csv "${bad[@]}" | sed 's/,/, /g')"
     fi
     echo "$out"
     if [ -n "$QD" ]; then echo "$out" >> "$QD/restore.txt"; chown_to_user "$QD/restore.txt"; fi
     [ "${#bad[@]}" = 0 ]
 }
 
-WHY=""; RESTORED=0
+REASON=""; RESTORED=0
 finish() {
     trap '' TERM INT HUP
     [ "$RESTORED" = 1 ] && exit 0
-    RESTORED=1; WHY="$1"
+    RESTORED=1; REASON="$1"
     local out rc; out="$(restore "$STATE")"; rc=$?
     for f in "$SUMMARY" "$LOGF"; do [ -n "$f" ] && { { echo; echo "$out"; } >> "$f"; chown_to_user "$f"; }; done
     exit "$rc"
@@ -295,7 +295,7 @@ case "$CMD" in
         else
             real_host && [ "$(id -u)" != 0 ] && { echo "idle: restore needs root" >&2; exit 2; }
         fi
-        QD="$(dirname "${POS[0]}")"; STATE="${POS[0]}"; WHY="manual restore"
+        QD="$(dirname "${POS[0]}")"; STATE="${POS[0]}"; REASON="manual restore"
         [ -w "$QD" ] || QD=""
         restore "$STATE" ;;
     start)

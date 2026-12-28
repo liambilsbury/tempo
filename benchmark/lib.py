@@ -209,33 +209,33 @@ def machine_config():
 
 def host_measurable():
     f = machine_config()
-    why = []
+    reasons = []
     if f["kernel_preempt"] != "PREEMPT_RT":
-        why.append("not PREEMPT_RT")
+        reasons.append("not PREEMPT_RT")
     if f["clocksource"] != "tsc":
-        why.append(f"clocksource={f['clocksource']}")
+        reasons.append(f"clocksource={f['clocksource']}")
     for want in ("constant_tsc", "nonstop_tsc"):
         if want not in f["tsc_flags"]:
-            why.append(f"no {want}")
+            reasons.append(f"no {want}")
     if _read("/sys/hypervisor/type", "") or "hypervisor" in _read("/proc/cpuinfo", ""):
-        why.append("hypervisor")
+        reasons.append("hypervisor")
     topo = host_topology()
     if topo["topology"] == TOPOLOGY_UNKNOWN:
-        why.append("topology unknown")
-    return {"measurable": 0 if why else 1, "why": "; ".join(why) or "ok"}
+        reasons.append("topology unknown")
+    return {"measurable": 0 if reasons else 1, "why": "; ".join(reasons) or "ok"}
 
 
 def measurable_from_row(row):
-    why = []
+    reasons = []
     if row.get("kernel_preempt", "-") != "PREEMPT_RT":
-        why.append("not PREEMPT_RT")
+        reasons.append("not PREEMPT_RT")
     if row.get("clocksource", "-") != "tsc":
-        why.append(f"clocksource={row.get('clocksource', '-')}")
+        reasons.append(f"clocksource={row.get('clocksource', '-')}")
     flags = row.get("tsc_flags", "") or ""
     for want in ("constant_tsc", "nonstop_tsc"):
         if want not in flags:
-            why.append(f"no {want}")
-    return {"measurable": 0 if why else 1, "why": "; ".join(why) or "ok"}
+            reasons.append(f"no {want}")
+    return {"measurable": 0 if reasons else 1, "why": "; ".join(reasons) or "ok"}
 
 
 TOPOLOGY_NESTED = "nested"
@@ -256,12 +256,12 @@ def host_topology(cpuinfo=None, detect_virt=None):
     dv = (detect_virt.split() or ["absent"])[0]
     vm = dv not in ("none", "absent")
     if flag and dv != "none":
-        topo, why = TOPOLOGY_NESTED, f"hypervisor=1 virt={dv}"
+        topo, reason = TOPOLOGY_NESTED, f"hypervisor=1 virt={dv}"
     elif not flag and not vm:
-        topo, why = TOPOLOGY_SINGLE, f"hypervisor=0 virt={dv}"
+        topo, reason = TOPOLOGY_SINGLE, f"hypervisor=0 virt={dv}"
     else:
-        topo, why = TOPOLOGY_UNKNOWN, f"disagree: hypervisor={flag} virt={dv}"
-    return {"topology": topo, "hypervisor_flag": flag, "detect_virt": dv, "why": why}
+        topo, reason = TOPOLOGY_UNKNOWN, f"disagree: hypervisor={flag} virt={dv}"
+    return {"topology": topo, "hypervisor_flag": flag, "detect_virt": dv, "why": reason}
 
 
 def table_for(topology, requested=PUBLISHED_TABLE):

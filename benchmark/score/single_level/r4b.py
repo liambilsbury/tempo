@@ -69,20 +69,20 @@ def select(d, prefix=""):
 
     for dd in GRID:
         s = stats[dd]
-        why = []
+        reasons = []
         if len(s["vals"]) < k:
-            why.append(f"results in {len(s['vals'])} round(s), fewer than {k}")
+            reasons.append(f"results in {len(s['vals'])} round(s), fewer than {k}")
         if s["pairs"] < k:
-            why.append(f"{s['pairs']} round(s) with its control, fewer than {k}")
+            reasons.append(f"{s['pairs']} round(s) with its control, fewer than {k}")
         elif s["conf"] < s["pairs"]:
-            why.append(f"arrival not shown in {s['pairs'] - s['conf']} round(s)")
-        base_ok = not why
+            reasons.append(f"arrival not shown in {s['pairs'] - s['conf']} round(s)")
+        base_ok = not reasons
         in_band_a = len(s["vals"]) >= k and BAND_A[0] <= s["med"] <= BAND_A[1]
         if in_band_a:
             in_a.append(dd)
         ok_a = base_ok and in_band_a and neighbour_ok(dd, BAND_A[0])
         if base_ok and in_band_a and not ok_a:
-            why.append(f"its neighbour above is not at or above {BAND_A[0]:.2f}" if dd != GRID[-1]
+            reasons.append(f"its neighbour above is not at or above {BAND_A[0]:.2f}" if dd != GRID[-1]
                        else "the top of the grid has no neighbour above")
         ok_b = (base_ok and a is not None and dd > a and len(s["vals"]) >= k
                 and BAND_B[0] <= s["med"] <= BAND_B[1] and s["drops"] is not None and s["drops"] <= DROP_MAX_B
@@ -99,7 +99,7 @@ def select(d, prefix=""):
                      f"{', '.join(fmt(x) for x in s['rates'])} against control "
                      f"{', '.join(fmt(x) for x in s['crates'])}) -> "
                      + (f"selected for load {' and '.join(tags)}" if tags else
-                        ("; ".join(why) if why else "not selected")))
+                        ("; ".join(reasons) if reasons else "not selected")))
     ra = rb = None
     if a is None:
         ra = (f"not run: no duty in the grid loads the loop into [{BAND_A[0]:.2f}, {BAND_A[1]:.2f}]"

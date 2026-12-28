@@ -69,12 +69,12 @@ def run(paired_path=PAIRED):
     if void:
         print(f"{len(void)}/{len(rounds)} round(s) void:")
         for i, missing, unconfirmed in void:
-            why = []
+            reasons = []
             if missing:
-                why.append(f"no {', '.join(missing)}")
+                reasons.append(f"no {', '.join(missing)}")
             if unconfirmed:
-                why.append(f"no arrival {', '.join(unconfirmed)}")
-            print(f"  round {i}: {'; '.join(why)}")
+                reasons.append(f"no arrival {', '.join(unconfirmed)}")
+            print(f"  round {i}: {'; '.join(reasons)}")
     rounds = kept
     if not rounds:
         print("no usable rounds")

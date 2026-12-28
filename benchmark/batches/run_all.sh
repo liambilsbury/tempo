@@ -892,7 +892,7 @@ R1_ABORT="FAILED (exit 5)"
 batch_status() {
     if [ "$2" = 0 ]; then STATUS[$1]="DONE"
     elif [ "$2" = 5 ]; then STATUS[$1]="$R1_ABORT"; ABORT1[$1]=1; ATTN[$1]=1
-    else STATUS[$1]="FAILED (exit $2${L1_WHY:+: $L1_WHY})"; ATTN[$1]=1; fi
+    else STATUS[$1]="FAILED (exit $2${L1_REASON:+: $L1_REASON})"; ATTN[$1]=1; fi
 }
 finished() { python3 benchmark/batches/per_run_checks.py --attempted "$1" "${2:-$REPEATS}" >/dev/null 2>&1; }
 CMDPFX=(); [ "${#ONE_ROUND_ENV[@]}" -gt 0 ] && CMDPFX=(env "${ONE_ROUND_ENV[@]}")
@@ -1233,7 +1233,7 @@ write_summary() {
   } > "$SUM/summary.txt"
   say ""; cat "$SUM/summary.txt"
 }
-VM_UP=0; SUMMARY_DONE=0; L1_WHY=""; L1_CRASH=""; NESTED_B=r3-nested
+VM_UP=0; SUMMARY_DONE=0; L1_REASON=""; L1_CRASH=""; NESTED_B=r3-nested
 vm_down() {
     [ "$VM_UP" = 1 ] || return 0
     local log="$1"
@@ -1298,7 +1298,7 @@ l1_steps() {
     local cap="$L1_BATCH_S"; [ "$b" = preview-l2 ] && [ "$ONE_ROUND" = 0 ] && cap=43200
     local share=0
     local vmlog=build/run_batches-$tag.log vmrc=build/run_batches-$tag.rc envs="${ONE_ROUND_ENV[*]}"
-    L1_WHY=""
+    L1_REASON=""
     VM_UP=1
     step "$log" timeout --foreground -k 5 120 "${L1BOOT[@]}" || return 1
     wait_ssh "$log" || return 1
@@ -1333,7 +1333,7 @@ l1_steps() {
         step "$log" timeout --foreground -k 5 600 "${SCP[@]}" "$qc" "tempo@127.0.0.1:tempo/${qc%/*}/" || return 1
     fi
     step "$log" timeout --foreground -k 5 3600 "${SSH[@]}" "cd ~/tempo && nice bash tools/fetch/dependencies.sh && nice make && nice bash tools/build/make_image.sh" || return 1
-    step "$log" timeout --foreground -k 5 120 "${SSH[@]}" "cd ~/tempo && bash benchmark/probes/probe_pid.sh" || { L1_WHY="L1 VM probe_pid.sh failed"; say "    $L1_WHY"; return 1; }
+    step "$log" timeout --foreground -k 5 120 "${SSH[@]}" "cd ~/tempo && bash benchmark/probes/probe_pid.sh" || { L1_REASON="L1 VM probe_pid.sh failed"; say "    $L1_REASON"; return 1; }
     local brc=0
     say "[$(date +%T)] + ${SSH[*]} cd ~/tempo && python3 benchmark/batches/per_run_checks.py --attempted $rj $n"
     if [ "$DRY" = 0 ] && timeout --foreground -k 5 60 "${SSH[@]}" "cd ~/tempo && python3 benchmark/batches/per_run_checks.py --attempted $rj $n" >>"$log" 2>&1; then
@@ -1342,7 +1342,7 @@ l1_steps() {
         step "$log" timeout --foreground -k 5 60 "${SSH[@]}" "cd ~/tempo && bash benchmark/batches/move_interrupted_batch.sh results/experiments $name $STAMP-vm${3:-} $n $lab" || return 1
         if [ "$END_EPOCH" -gt 0 ]; then
             share="$(time_share "$b")"
-            [ "$share" -ge 600 ] || { L1_WHY="<10 min to --end-by"; say "    $L1_WHY"; return 1; }
+            [ "$share" -ge 600 ] || { L1_REASON="<10 min to --end-by"; say "    $L1_REASON"; return 1; }
             envs="${envs:+$envs }TEMPO_BATCHES_STOP_AFTER_S=$share"
             [ $((share + 900)) -lt "$cap" ] && cap=$((share + 900))
             say "    limit ${share}s, cap ${cap}s"
@@ -1464,8 +1464,8 @@ r4_batch() {
             fi
             d="$(sed -n 's/^selected_duty=//p' "$sel" 2>/dev/null | tail -1)"
             if [ "$d" = none ]; then
-                why="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-                STATUS[$b]="NOT RUN, as pre-registered: ${why#not run: } ($sel)"
+                reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
+                STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($sel)"
                 NORUN[$b]=1; say "    not run: no duty selected"; return 0
             fi
             if [ -z "$d" ]; then
@@ -1495,7 +1495,7 @@ r4_batch() {
 r4b_batch() {
     local b=r4b name="${PFX}pc-r4b" lab
     local json="$RES/$name.json" log="$SUM/r4b.log" pj="$RES/${PFX}pc-r4b-pilot.json"
-    local sel="$RES/${PFX}pc-r4b-pilot.selection" da db why
+    local sel="$RES/${PFX}pc-r4b-pilot.selection" da db reason
     LOGOF[$b]="$log"
     say ""; say "== $b ($name, pilot loads) =="
     [ "$DRY" = 1 ] || : > "$log"
@@ -1516,8 +1516,8 @@ r4b_batch() {
             da="$(sed -n 's/^selected_duty_a=//p' "$sel" 2>/dev/null | tail -1)"
             db="$(sed -n 's/^selected_duty_b=//p' "$sel" 2>/dev/null | tail -1)"
             if [ "$da" = none ]; then
-                why="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-                STATUS[$b]="NOT RUN, as pre-registered: ${why#not run: } ($sel)"
+                reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
+                STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($sel)"
                 NORUN[$b]=1; say "    not run: no load A"; return 0
             fi
             if [ -z "$da" ]; then
@@ -1548,7 +1548,7 @@ r5_pilot_batch() {
 }
 r5_batch() {
     local b=r5 name="${PFX}pcn-r5" pj="$RES/${PFX}pcn-r5-pilot.json"
-    local sel="$RES/${PFX}pcn-r5-pilot.selection" d why
+    local sel="$RES/${PFX}pcn-r5-pilot.selection" d reason
     if [ "$DRY" = 0 ] && ! finished "$RES/$name.json"; then
         if ! finished "$pj" "$R5_PILOT_REPEATS"; then
             STATUS[$b]="NOT RUN (pilot incomplete)"; ATTN[$b]=1; NORUN[$b]=1
@@ -1560,8 +1560,8 @@ r5_batch() {
         fi
         d="$(sed -n 's/^selected_duty=//p' "$sel" 2>/dev/null | tail -1)"
         if [ "$d" = none ]; then
-            why="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-            STATUS[$b]="NOT RUN, as pre-registered: ${why#not run: } ($sel)"; NORUN[$b]=1
+            reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
+            STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($sel)"; NORUN[$b]=1
             say ""; say "== $b: not run -- no duty selected =="; return 0
         fi
         if [ -z "$d" ]; then
@@ -1592,7 +1592,7 @@ score_r3() {
 
 levels_may_run() {
     lv "$1"
-    local b="$1" pj="$RES/${PFX}$LVP.json" sel="$RES/${PFX}$LVP.selection" d why k="$LVK" doc="$LVD"
+    local b="$1" pj="$RES/${PFX}$LVP.json" sel="$RES/${PFX}$LVP.selection" d reason k="$LVK" doc="$LVD"
     [ "$DRY" = 1 ] && return 0
     finished "$RES/$PFX${NAME[$b]}.json" && return 0
     if ! finished "$pj" "$PILOT_REPEATS"; then
@@ -1605,8 +1605,8 @@ levels_may_run() {
     fi
     d="$(sed -n 's/^selected_duty=//p' "$sel" 2>/dev/null | tail -1)"
     if [ "$d" = none ]; then
-        why="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
-        STATUS[$b]="NOT RUN, as pre-registered: ${why#not run: } ($doc; $sel)"; NORUN[$b]=1
+        reason="$(grep -m1 '^not run: ' "$sel" 2>/dev/null)"
+        STATUS[$b]="NOT RUN, as pre-registered: ${reason#not run: } ($doc; $sel)"; NORUN[$b]=1
         say ""; say "== $b: not run -- no duty selected =="; return 1
     fi
     if [ -z "$d" ]; then

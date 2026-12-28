@@ -65,37 +65,37 @@ def compare(lines, host, name, labels):
     this_run = re.compile("|".join([re.escape(name) + r"\.partial-.+"] + [re.escape(lab) + r"-r[0-9]+" for lab in labels]))
     out = []
     for d in sorted(dirs):
-        why = None
+        reason = None
         if not SAFE.fullmatch(d):
-            why = "invalid name"
+            reason = "invalid name"
         elif this_run.fullmatch(d):
-            why = "current batch"
+            reason = "current batch"
         elif dirs[d]["other"]:
-            why = "contains a non-regular file"
+            reason = "contains a non-regular file"
         elif not (host / d).is_dir() or (host / d).is_symlink():
-            why = "missing on host"
+            reason = "missing on host"
         else:
             for rel, want in sorted(dirs[d]["files"].items()):
                 p = host / rel
                 if not p.is_file():
-                    why = f"{rel} missing on host"
+                    reason = f"{rel} missing on host"
                 elif sha256(p) != want:
-                    why = f"{rel}: sha256 mismatch"
-                if why:
+                    reason = f"{rel}: sha256 mismatch"
+                if reason:
                     break
-        out.append(f"keep dir {d}: {why}" if why else f"remove dir {d}")
+        out.append(f"keep dir {d}: {reason}" if reason else f"remove dir {d}")
     for a in sorted(archives):
         copies = sorted(p for p in host.glob(f"*/{a}") if p.is_file()) if SAFE.fullmatch(a) else []
         if not SAFE.fullmatch(a):
-            why = "invalid name"
+            reason = "invalid name"
         elif a == f"{name}-runs.tgz":
-            why = "current batch"
+            reason = "current batch"
         elif not copies:
-            why = "missing on host"
+            reason = "missing on host"
         else:
             same = [p for p in copies if sha256(p) == archives[a]]
-            why = None if same else "sha256 mismatch"
-        out.append(f"keep archive {a}: {why}" if why else f"remove archive {a}, same as {same[0]}")
+            reason = None if same else "sha256 mismatch"
+        out.append(f"keep archive {a}: {reason}" if reason else f"remove archive {a}, same as {same[0]}")
     return out
 
 

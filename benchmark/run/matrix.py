@@ -70,8 +70,8 @@ def main():
 
     ready, pending = [], []
     for row in MATRIX:
-        ok, why = satisfied(row["needs"], facts)
-        (ready if ok else pending).append((row, why))
+        ok, reason = satisfied(row["needs"], facts)
+        (ready if ok else pending).append((row, reason))
 
     print(f"boot: kernel={facts['kernel_preempt']} clocksource={facts['clocksource']} "
           f"isolcpus={facts['isolcpus']} nohz_full={facts['nohz_full']} "
@@ -83,8 +83,8 @@ def main():
         print(f"  ready    {row['id']:26} {row['factor']}={row['value']}")
     print()
     print(f"pending {len(pending)}")
-    for row, why in pending:
-        print(f"  pending  {row['id']:26} {why}")
+    for row, reason in pending:
+        print(f"  pending  {row['id']:26} {reason}")
 
     if args.plan:
         return 0

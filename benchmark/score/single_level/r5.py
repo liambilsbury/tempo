@@ -70,20 +70,20 @@ def select(d, prefix=""):
 
     for dd in GRID:
         s = stats[dd]
-        why = []
+        reasons = []
         if len(s["vals"]) < k:
-            why.append(f"results in {len(s['vals'])} round(s), fewer than {k}")
+            reasons.append(f"results in {len(s['vals'])} round(s), fewer than {k}")
         if s["pairs"] < k:
-            why.append(f"{s['pairs']} round(s) with its control, fewer than {k}")
+            reasons.append(f"{s['pairs']} round(s) with its control, fewer than {k}")
         elif s["conf"] < s["pairs"]:
-            why.append(f"arrival not shown in {s['pairs'] - s['conf']} round(s)")
-        base_ok = not why
+            reasons.append(f"arrival not shown in {s['pairs'] - s['conf']} round(s)")
+        base_ok = not reasons
         in_band = len(s["vals"]) >= k and BAND_A[0] <= s["med"] <= BAND_A[1]
         if in_band:
             in_a.append(dd)
         ok = base_ok and in_band and neighbour_ok(dd)
         if base_ok and in_band and not ok:
-            why.append(f"its neighbour above is not at or above {BAND_A[0]:.2f}" if dd != GRID[-1]
+            reasons.append(f"its neighbour above is not at or above {BAND_A[0]:.2f}" if dd != GRID[-1]
                        else "the top of the grid has no neighbour above")
         if ok and a is None:
             a = dd
@@ -92,7 +92,7 @@ def select(d, prefix=""):
                      f"arrival {s['conf']}/{s['pairs']} (steal/1000 frames "
                      f"{', '.join(fmt(x) for x in s['rates'])} against control "
                      f"{', '.join(fmt(x) for x in s['crates'])}) -> "
-                     + ("selected" if dd == a else ("; ".join(why) if why else
+                     + ("selected" if dd == a else ("; ".join(reasons) if reasons else
                                                     "qualifies, above the selected duty" if ok else
                                                     "not selected")))
     reason = None

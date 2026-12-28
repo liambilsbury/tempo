@@ -90,23 +90,23 @@ def select(d, prefix="", rng=RANGE, variant="levels"):
         pairs = [(r[arm], r[ctl]) for r in rounds if isinstance(r.get(arm), dict) and isinstance(r.get(ctl), dict)]
         conf = sum(1 for a, c in pairs
                    if steal_rate(a) is not None and steal_rate(c) is not None and steal_rate(a) > steal_rate(c))
-        why = []
+        reasons = []
         band = len(vals) >= k and BAND_MIN <= med <= BAND_MAX
         if len(vals) < k:
-            why.append(f"covered results in {len(vals)} round(s), fewer than {k}")
+            reasons.append(f"covered results in {len(vals)} round(s), fewer than {k}")
             uncovered.append(dd)
         elif med < BAND_MIN:
             below.append(dd)
-            why.append(f"median below {BAND_MIN:g}")
+            reasons.append(f"median below {BAND_MIN:g}")
         elif med > BAND_MAX:
-            why.append(f"median above {BAND_MAX:g}")
+            reasons.append(f"median above {BAND_MAX:g}")
         if band:
             in_band.append(dd)
         if len(pairs) < k:
-            why.append(f"{len(pairs)} round(s) with its control, fewer than {k}")
+            reasons.append(f"{len(pairs)} round(s) with its control, fewer than {k}")
         elif conf < len(pairs):
-            why.append(f"arrival not shown in {len(pairs) - conf} round(s)")
-        ok = not why
+            reasons.append(f"arrival not shown in {len(pairs) - conf} round(s)")
+        ok = not reasons
         if ok and chosen is None:
             chosen = dd
         lines.append(f"duty {dtxt(dd)}: frames lost per 1000 of the range median {fmt(med)} over "
@@ -114,7 +114,7 @@ def select(d, prefix="", rng=RANGE, variant="levels"):
                      f"{conf}/{len(pairs)} (steal/1000 frames "
                      f"{', '.join(fmt(steal_rate(a)) for a, _ in pairs)} against control "
                      f"{', '.join(fmt(steal_rate(c)) for _, c in pairs)}) -> "
-                     f"{'qualifies' if ok else 'no: ' + '; '.join(why)}")
+                     f"{'qualifies' if ok else 'no: ' + '; '.join(reasons)}")
     reason = None
     hidden = [dd for dd in uncovered if dd > max(below, default=float("-inf"))]
     if chosen is None and any_covered and hidden and not in_band:

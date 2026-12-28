@@ -56,12 +56,12 @@ def run(paired_path=PAIRED):
     if dropped:
         print(f"{len(dropped)}/{len(rounds) + len(dropped)} round(s) void:")
         for i, missing, short in dropped:
-            why = []
+            reasons = []
             if missing:
-                why.append(f"missing {', '.join(missing)}")
+                reasons.append(f"missing {', '.join(missing)}")
             if short:
-                why.append(f"short {', '.join(short)}")
-            print(f"  round {i}: {'; '.join(why)}")
+                reasons.append(f"short {', '.join(short)}")
+            print(f"  round {i}: {'; '.join(reasons)}")
     print(f"{len(rounds)} rounds\n")
     if not rounds:
         print("no usable rounds")

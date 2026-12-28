@@ -24,12 +24,12 @@ def arm_of(label):
 def not_kept(f):
     if not isinstance(f, dict):
         return ["no run"]
-    why = rhizo_score.not_kept(f)
+    reason = rhizo_score.not_kept(f)
     if f.get("headroom_done") != 1:
-        why.append("sampler unfinished")
+        reason.append("sampler unfinished")
     if f.get("headroom_answers", 0) < MIN_ANSWERS:
-        why.append(f"answers < {MIN_ANSWERS}")
-    return why
+        reason.append(f"answers < {MIN_ANSWERS}")
+    return reason
 
 
 def rounds_kept(d):

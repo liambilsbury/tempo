@@ -93,21 +93,21 @@ def select(d, prefix="", runs=None):
         if runs is not None:
             rd = [x for x in (inject_rundelay(runs, arm, i) for i in range(n)) if x is not None]
             crd = [x for x in (inject_rundelay(runs, ctl, i) for i in range(n)) if x is not None]
-        why = []
+        reasons = []
         band = len(vals) >= k and MISS_MIN <= med <= MISS_MAX
         if len(vals) < k:
-            why.append(f"results in {len(vals)} round(s), fewer than {k}")
+            reasons.append(f"results in {len(vals)} round(s), fewer than {k}")
         elif med < MISS_MIN:
-            why.append(f"median below {MISS_MIN:.2f}")
+            reasons.append(f"median below {MISS_MIN:.2f}")
         elif med > MISS_MAX:
-            why.append(f"median above {MISS_MAX:.2f}")
+            reasons.append(f"median above {MISS_MAX:.2f}")
         if band:
             in_band.append(dd)
         if len(pairs) < k:
-            why.append(f"{len(pairs)} round(s) with its control, fewer than {k}")
+            reasons.append(f"{len(pairs)} round(s) with its control, fewer than {k}")
         elif conf < len(pairs):
-            why.append(f"arrival not shown in {len(pairs) - conf} round(s)")
-        ok = not why
+            reasons.append(f"arrival not shown in {len(pairs) - conf} round(s)")
+        ok = not reasons
         if ok and chosen is None:
             chosen = dd
         lines.append(
@@ -117,7 +117,7 @@ def select(d, prefix="", runs=None):
             f"{', '.join(fmt(x) for x in crates)}); injector run-delay fraction "
             f"[{', '.join(fmt(x) for x in rd)}] against control [{', '.join(fmt(x) for x in crd)}] "
             f"(reported, not a rule) -> "
-            f"{'qualifies' if ok else 'no: ' + '; '.join(why)}")
+            f"{'qualifies' if ok else 'no: ' + '; '.join(reasons)}")
     reason = None
     if chosen is None and not in_band:
         reason = (f"not run: no duty in the grid loads the loop into [{MISS_MIN:.2f}, "

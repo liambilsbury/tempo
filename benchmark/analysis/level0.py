@@ -51,7 +51,7 @@ def parse(text):
 
 def window(before, after):
     lines = []
-    why = ""
+    reason = ""
     try:
         t0, t1 = int(before["t_ns"]), int(after["t_ns"])
         r0, r1 = int(before["rundelay_ns"]), int(after["rundelay_ns"])
@@ -59,18 +59,18 @@ def window(before, after):
         return ["loop_rundelay_frac=-", "loop_rundelay_why=unreadable"]
     pb, pa = before.get("pids", "-"), after.get("pids", "-")
     if pb == "-":
-        why = "no_pipeline_pid"
+        reason = "no_pipeline_pid"
     elif pb != pa:
-        why = "pids_differ"
+        reason = "pids_differ"
     elif t1 <= t0:
-        why = "bad_window"
+        reason = "bad_window"
     elif r1 < r0:
-        why = "run_delay_backwards"
+        reason = "run_delay_backwards"
     lines += [f"loop_rundelay_window_ns={max(r1 - r0, 0)}", f"loop_wall_ns={max(t1 - t0, 0)}",
               f"loop_threads={after.get('threads', '-')}", f"loop_pids={pa}",
               f"loop_foreign_pids={after.get('foreign', '-')}"]
-    if why:
-        lines += ["loop_rundelay_frac=-", f"loop_rundelay_why={why}"]
+    if reason:
+        lines += ["loop_rundelay_frac=-", f"loop_rundelay_why={reason}"]
     else:
         lines += [f"loop_rundelay_frac={(r1 - r0) / (t1 - t0):.6f}"]
     return lines

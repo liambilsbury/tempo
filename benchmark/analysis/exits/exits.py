@@ -403,37 +403,37 @@ def selftest():
     cases.append(("isa=1 base: reconcile ok", ok is True))
 
     s = dict(base); s["exits_total"] = 0
-    ok, why = reconcile(s, dict(meta))
-    cases.append(("exits_total=0: refused", ok is False and "zero exits" in why[0]))
+    ok, reasons = reconcile(s, dict(meta))
+    cases.append(("exits_total=0: refused", ok is False and "zero exits" in reasons[0]))
 
     s = dict(base); s["isa"] = {0: 10}
-    ok, why = reconcile(s, dict(meta))
+    ok, reasons = reconcile(s, dict(meta))
     cases.append(("isa=0: refused",
-                  ok is False and any("isa" in w for w in why)))
+                  ok is False and any("isa" in w for w in reasons)))
 
     s = dict(base); s["foreign"] = {4242: 99}
-    ok, why = reconcile(s, dict(meta))
-    cases.append(("foreign={4242: 99}: refused", ok is False and any("foreign VM" in w for w in why)))
+    ok, reasons = reconcile(s, dict(meta))
+    cases.append(("foreign={4242: 99}: refused", ok is False and any("foreign VM" in w for w in reasons)))
 
     s = dict(base); s["coverage"] = 0.4
-    ok, why = reconcile(s, dict(meta))
+    ok, reasons = reconcile(s, dict(meta))
     cases.append(("coverage=0.4: refused",
-                  ok is False and any("coverage" in w for w in why)))
+                  ok is False and any("coverage" in w for w in reasons)))
 
     m = dict(meta); m["watched_gone"] = 1
-    ok, why = reconcile(dict(base), m)
+    ok, reasons = reconcile(dict(base), m)
     cases.append(("watched_gone=1: refused",
-                  ok is False and any("guest exited" in w for w in why)))
+                  ok is False and any("guest exited" in w for w in reasons)))
 
     s = dict(base); s["outside_ns"] = 40_000_000_000
-    ok, why = reconcile(s, dict(meta))
+    ok, reasons = reconcile(s, dict(meta))
     cases.append(("outside_ns=40s nvcpu=4: refused",
-                  ok is False and any("over-counting" in w for w in why)))
+                  ok is False and any("over-counting" in w for w in reasons)))
 
     m = dict(meta); m["watched_runtime_window_ns"] = 1_000_000_000
-    ok, why = reconcile(dict(base), m)
+    ok, reasons = reconcile(dict(base), m)
     cases.append(("watched_runtime_window_ns=1s: refused",
-                  ok is False and any("runtime" in w for w in why)))
+                  ok is False and any("runtime" in w for w in reasons)))
 
     cases.append(("guest_wall_ns = wall - outside, floor 0",
                   guest_wall_ns(base) == 8_000_000_000
@@ -553,16 +553,16 @@ def svm_cases():
             "outside_ns": 12_000_000_000, "nvcpu": 4,
             "window_ns": W1 - W0, "probe_window_ns": W1 - W0, "coverage": 1.0,
             "foreign": {}, "isa": {2: 10}}
-    ok, why = reconcile(dict(base), dict(meta))
+    ok, reasons = reconcile(dict(base), dict(meta))
     cases.append(("isa=2 base: reconcile ok", ok is True))
     s = dict(base); s["coverage"] = 0.4
-    ok, why = reconcile(s, dict(meta))
+    ok, reasons = reconcile(s, dict(meta))
     cases.append(("isa=2 coverage=0.4: refused",
-                  ok is False and any("coverage" in w for w in why)))
+                  ok is False and any("coverage" in w for w in reasons)))
     s = dict(base); s["isa"] = {1: 5, 2: 5}
-    ok, why = reconcile(s, dict(meta))
+    ok, reasons = reconcile(s, dict(meta))
     cases.append(("isa={1,2}: refused",
-                  ok is False and any("isa" in w for w in why)))
+                  ok is False and any("isa" in w for w in reasons)))
 
     vmx = _parse_text(txt.replace("@isa[2]: 45", "@isa[1]: 45"))
     cases.append(("isa=1: decoded_as=vmx, raw reasons kept",
