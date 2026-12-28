@@ -1,29 +1,29 @@
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index d35ae49a991f..5295baf07f38 100644
+index d35ae49a991f..c375321122af 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
 @@ -718,6 +718,9 @@ struct sched_dl_entity {
  	unsigned int			dl_defer_idle     : 1;
  	unsigned int			dl_bw_attached    : 1;
  
-+	/* dl_bw_gen when dl_bw was last added to a root domain's total_bw */
++	/* total_bw generation dl_bw was added in */
 +	unsigned long			dl_bw_gen;
 +
  	/*
  	 * Bandwidth enforcement timer. Each -deadline task has its
  	 * own bandwidth to be enforced, thus we need one timer per task.
 diff --git a/kernel/sched/deadline.c b/kernel/sched/deadline.c
-index 0663c00c41c0..b3da0151c43b 100644
+index 0663c00c41c0..51f73b335e77 100644
 --- a/kernel/sched/deadline.c
 +++ b/kernel/sched/deadline.c
 @@ -210,6 +210,35 @@ __dl_overflow(struct dl_bw *dl_b, unsigned long cap, u64 old_bw, u64 new_bw)
  	       cap_scale(dl_b->bw, cap) < dl_b->total_bw - old_bw + new_bw;
  }
  
-+/* Bumped on each total_bw reset: a task with an older dl_bw_gen must not release its bandwidth */
++/* total_bw generation, incremented by dl_clear_root_domain() */
 +static unsigned long dl_bw_gen;
 +
-+/* Root domain holding p's bandwidth: task_cpu(p)'s, or an allowed active CPU's */
++/* Get the root domain accounting p's dl_bw */
 +static struct root_domain *dl_task_rd(struct task_struct *p)
 +{
 +	int cpu = task_cpu(p);
@@ -37,7 +37,7 @@ index 0663c00c41c0..b3da0151c43b 100644
 +	return cpu_rq(cpu)->rd;
 +}
 +
-+/* Skip if a rebuild already dropped p's bandwidth. */
++/* Subtract p's dl_bw from total_bw if the generation matches */
 +static void dl_task_sub_bw(struct task_struct *p)
 +{
 +	struct root_domain *rd = dl_task_rd(p);
