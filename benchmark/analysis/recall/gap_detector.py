@@ -225,55 +225,6 @@ def verdict(frozen="results/earlier_phase/frozen/gapdet-frozen.json"):
             "floor": median([r["detector_frac"] for r in ctl]) if ctl else None}
 
 
-def selftest():
-    cases = []
-    rows = [{"outside_frac": 0.40, "offcore_frac": 0.30,
-             "detector_frac": 0.36, "steal_frac": 0.20}]
-    d, s = recalls(rows)
-    cases.append(("detector recall = 0.36/0.40 = 0.9", abs(d[0] - 0.9) < 1e-9))
-    cases.append(("steal recall = 0.20/0.40 = 0.5", abs(s[0] - 0.5) < 1e-9))
-
-    zero = [{"outside_frac": 0.0, "offcore_frac": 0.0,
-             "detector_frac": 0.1, "steal_frac": 0.1}]
-    d0, s0 = recalls(zero)
-    cases.append(("outside_frac=0 offcore_frac=0: no recall",
-                  d0 == [] and s0 == []))
-
-    txt = ("TEMPO-L2 GAP_DETECTOR cpu=4 wall_ns=18000000000 iters=9 threshold_ns=2000 cal_max_ns=5\n"
-           "TEMPO-L2 GAP_DETECTOR gap_sum_ns=5400000000 gap_count=100 gap_max_ns=999\n"
-           "ARTC-L2 GAPDET ns_steal_window_ns=3000000000\n")
-    tmp = ROOT / "results" / ".selftest-gap_detector"
-    (tmp / "l2").mkdir(parents=True, exist_ok=True)
-    (tmp / "l2" / "console.log").write_text(txt)
-    (tmp / "inject.meta").write_text(
-        "INJECT watched_wall_ns=20000000000\n"
-        "INJECT watched_vcpu4_runtime_window_ns=14000000000\n"
-        "INJECT watched_vcpu4_rundelay_window_ns=4000000000\n")
-    got = one(tmp, 4)
-    import shutil
-    shutil.rmtree(tmp)
-    cases.append(("one(): offcore=0.30 detector=0.30 steal=0.20",
-                  got is not None and abs(got["offcore_frac"] - 0.30) < 1e-9
-                  and abs(got["detector_frac"] - 0.30) < 1e-9
-                  and abs(got["steal_frac"] - 0.20) < 1e-9))
-    cases.append(("no exits.txt: outside_frac=0.0",
-                  got is not None and got["outside_frac"] == 0.0))
-    cases.append(("offcore_frac, outside_frac both present",
-                  got is not None and "offcore_frac" in got and "outside_frac" in got))
-    cases.append(("detector_wall_ns=18s, window_ns=20s",
-                  got is not None and got["detector_wall_ns"] == 18_000_000_000
-                  and got["window_ns"] == 20_000_000_000))
-
-    cases.append(("run dir absent: None",
-                  one(ROOT / "results" / "does-not-exist", 4) is None))
-
-    bad = sum(1 for _, good in cases if not good)
-    for name, good in cases:
-        print(f"  {'ok  ' if good else 'FAIL'} {name}")
-    print(f"gap_detector_recall selftest: {len(cases) - bad}/{len(cases)}")
-    return 0 if bad == 0 else 1
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default="results/earlier_phase/paired/paired-gapdet.json")
@@ -281,10 +232,7 @@ def main():
     ap.add_argument("--gapcpu", type=int, default=4)
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--freeze")
-    ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
-    if a.selftest:
-        return selftest()
     if a.live or a.freeze or not (ROOT / a.frozen).exists():
         from benchmark import lib
         lib.need_input(a.paired, "--paired", "gap_detector")

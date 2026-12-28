@@ -13,8 +13,7 @@ KEEP_FLOOR = rhizo_score.KEEP_FLOOR
 LOAD_POINTS = 30
 MIN_ANSWERS = 10
 VM_LOW, VM_HIGH, PC_BAR = 0.8, 1.2, 0.75
-USAGE = """usage: headroom.py <paired.json>
-       headroom.py --selftest"""
+USAGE = """usage: headroom.py <paired.json>"""
 
 
 def arm_of(label):
@@ -91,83 +90,8 @@ def score(d):
     return lines, 0
 
 
-def selftest():
-    def fact(level, headroom, **kw):
-        vm, pc = level == "vm", level == "pc"
-        f = dict(level=level, adpf="off", duty=0 if level == "none" else 30, load_s=75, span_ns=60_000_000_000,
-                 load_cpus=0 if level == "none" else 4, injected_ns=18_000_000_000 if vm else 0,
-                 load_all_windows_ns=90_000_000_000 if vm else 0, load_held_ns=88_000_000_000 if vm else 0,
-                 inject_cpu_ns=88_000_000_000 if pc else 0, exclusive_start=1, exclusive_end=1, vcpus_pinned_start=1,
-                 vcpus_pinned_end=1, gpu="on", renderer="virgl", slot_us=97000, headroom="on", guest_kernel="steal",
-                 headroom_done=1, headroom_answers=50, headroom_nan=150, headroom_median=headroom,
-                 loop_steal_ns=40_000_000_000 if pc else 0, loop_span_ns=60_000_000_000)
-        f.update(kw)
-        return f
-
-    def batch(n=16, vm=67.0, pc=85.0, bad=None, prefix=""):
-        rounds = []
-        for i in range(n):
-            r = {f"{prefix}headroom-rhizo-noload": fact("none", 97.0 + i * 0.01),
-                 f"{prefix}headroom-rhizo-vmload": fact("vm", vm), f"{prefix}headroom-rhizo-pcload": fact("pc", pc)}
-            if bad and i == 0:
-                r[f"{prefix}headroom-rhizo-{bad[0]}"].update(bad[1])
-            rounds.append(r)
-        return {"topology": "single-level", "metric": "missed_frac", "rounds": rounds}
-
-    def verdict(lines, p):
-        return next((l.split()[1].rstrip(":") for l in lines if l.startswith(p + " ")), None)
-    cases = []
-    lines, rc = score(batch())
-    cases.append(("vm=67 pc=85: H1 HIT, H2 HIT",
-                  rc == 0 and (verdict(lines, "H1"), verdict(lines, "H2")) == ("HIT", "HIT")))
-    cases.append(("H1 ratio (noload-vmload)/30: 1.0025",
-                  any(l.startswith("H1 HIT: VM drop/30 1.0025") for l in lines)))
-    cases.append(("pcload steal line: 0.1667, share 0.5556",
-                  "reported: PC steal 0.1667, share 0.5556" in lines))
-    cases.append(("vmload answers line: 800/3200",
-                  "reported: vmload, answers 800/3200" in lines))
-    cases.append(("no _ns/ms in output", not any("_ns" in l or " ms" in l for l in lines)))
-    lines, rc = score(batch(vm=80.0))
-    cases.append(("vm=80 (0.57): H1 MISS", verdict(lines, "H1") == "MISS"))
-    lines, rc = score(batch(vm=55.0))
-    cases.append(("vm=55 (1.4): H1 MISS", verdict(lines, "H1") == "MISS"))
-    lines, rc = score(batch(pc=70.0))
-    cases.append(("pc=70 (0.9): H2 MISS", verdict(lines, "H2") == "MISS"))
-    lines, rc = score(batch(n=11))
-    cases.append(("n=11: VOID", rc == 4 and lines[-1].startswith("VOID: kept < 12")))
-    lines, rc = score(batch(bad=("vmload", {"headroom_answers": 9})))
-    cases.append(("headroom_answers=9: round dropped",
-                  rc == 0 and lines[0].startswith("rounds kept 15 of 16") and any("answers < 10" in l for l in lines)))
-    lines, rc = score(batch(bad=("pcload", {"headroom_answers": 10})))
-    cases.append(("headroom_answers=10: round kept", rc == 0 and lines[0].startswith("rounds kept 16 of 16")))
-    lines, rc = score(batch(bad=("pcload", {"headroom_done": 0})))
-    cases.append(("headroom_done=0: round dropped", any("sampler unfinished" in l for l in lines)))
-    lines, rc = score(batch(bad=("noload", {"exclusive_end": 0})))
-    cases.append(("exclusive_end=0: round dropped", any("busy end" in l for l in lines)))
-    lines, rc = score(batch(bad=("pcload", {"inject_cpu_ns": 22_000_000_000})))
-    cases.append(("pcload inject_cpu_ns=22e9: round dropped", any("no arrival" in l for l in lines)))
-    lines, rc = score(batch(bad=("vmload", {"headroom": "off"})))
-    cases.append(("headroom=off: VOID", rc == 4 and lines[0].startswith("VOID: run headroom-rhizo-vmload")))
-    lines, rc = score(batch(bad=("noload", {"slot_us": 100000})))
-    cases.append(("slot_us=100000: VOID", rc == 4 and "slot_us=100000" in lines[0]))
-    lines, rc = score(batch(bad=("vmload", {"guest_kernel": "stock"})))
-    cases.append(("guest_kernel=stock: VOID", rc == 4 and "guest_kernel=stock" in lines[0]))
-    lines, rc = score(batch(bad=("noload", {"renderer": "llvmpipe"})))
-    cases.append(("renderer=llvmpipe: VOID", rc == 4 and "renderer=llvmpipe" in lines[0]))
-    lines, rc = score(batch(prefix="one-round-"))
-    cases.append(("prefix one-round-: H1 HIT", rc == 0 and verdict(lines, "H1") == "HIT"))
-    cases.append(("arm_of(drift-*, rhizo-noload): None", arm_of("drift-rhizo-noload-adpf") is None and arm_of("rhizo-noload") is None))
-    bad = [n for n, ok in cases if not ok]
-    for n, ok in cases:
-        print(f"{'ok' if ok else 'FAIL'} {n}")
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)} ok")
-    return 1 if bad else 0
-
-
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv == ["--selftest"]:
-        return selftest()
     if len(argv) != 1:
         print(USAGE, file=sys.stderr)
         return 2

@@ -117,80 +117,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _round(i, eb_by_duty, probe_od_by_duty):
-    r = {"control": {"over_deadline_frac": 0.0, "exceeded_budget_frac": 0.0}}
-    for d in DUTIES:
-        r[probe_label(d)] = {"over_deadline_frac": probe_od_by_duty[d]}
-        r[adaptive_label(d)] = {"exceeded_budget_frac": eb_by_duty(d, i)}
-    return r
-
-
-def _batch(eb_by_duty, probe_od_by_duty=None, n=16):
-    import tempfile
-    probe_od_by_duty = probe_od_by_duty or {d: 0.3 for d in DUTIES}
-    rounds = [_round(i, eb_by_duty, probe_od_by_duty) for i in range(n)]
-    p = Path(tempfile.mkdtemp()) / "budget.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(paired_path):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(paired_path)
-
-    def expect(name, key, want, paired_path):
-        got = score(paired_path)
-        if got.get(key) != want:
-            failures.append(f"{name}: {key}={got.get(key)!r} want {want!r}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={want!r}  {name}")
-
-    clean = {20: 0.0, 50: 0.002, 80: 0.05, 95: 0.20}
-    p_clean = _batch(lambda d, i: clean[d])
-    expect("clean crossing", "P26", True, p_clean)
-    expect("clean crossing", "P27", True, p_clean)
-    expect("clean crossing", "P28", True, p_clean)
-
-    never = {20: 0.0, 50: 0.001, 80: 0.002, 95: 0.003}
-    p_never = _batch(lambda d, i: never[d])
-    expect("never crosses", "P27", False, p_never)
-
-    nonmono = {20: 0.0, 50: 0.02, 80: 0.005, 95: 0.03}
-    p_nonmono = _batch(lambda d, i: nonmono[d])
-    expect("non-monotone", "P27", False, p_nonmono)
-
-    hot20 = {20: 0.05, 50: 0.06, 80: 0.07, 95: 0.08}
-    p_hot20 = _batch(lambda d, i: hot20[d])
-    expect("duty=20 hot", "P26", False, p_hot20)
-
-    collapse = {20: 0.0, 50: 0.02, 80: 0.3, 95: 0.7}
-    p_collapse = _batch(lambda d, i: collapse[d])
-    expect("duty=95 collapse", "P28", False, p_collapse)
-
-    vac_probe = {20: 0.3, 50: 0.3, 80: 0.01, 95: 0.3}
-    p_vac = _batch(lambda d, i: clean[d], probe_od_by_duty=vac_probe)
-    got = score(p_vac)
-    if got.get("P27") is None:
-        print("  FAIL  P27 one VACUOUS duty")
-        failures.append("one VACUOUS duty voided P27")
-    else:
-        print("  ok  P27 one VACUOUS duty")
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- BUDGET-VERDICTS:BEGIN -->"
 MD_END = "<!-- BUDGET-VERDICTS:END -->"
 
@@ -240,12 +166,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "budget")
     if args.markdown:

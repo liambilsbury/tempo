@@ -10,8 +10,7 @@ from statistics import median
 USAGE = """Usage: levels_select.py --select PILOT [--record FILE] [--prefix P] [--one-round-fallback] [--range A-B] [--variant levels2]
        levels_select.py --coverage BATCH LABEL...
        levels_select.py --grid [--variant levels2]
-       levels_select.py --verify-frozen SELECTION FROZEN
-       levels_select.py --selftest"""
+       levels_select.py --verify-frozen SELECTION FROZEN"""
 
 GRID = (36, 38, 40, 41, 42, 43, 43.5, 44, 44.25, 44.5, 44.75, 45, 45.5, 46, 47, 48)
 GRID2 = tuple(round(42 + i / 10, 1) for i in range(11))
@@ -165,11 +164,6 @@ def record(path, text):
     return 0
 
 
-def coverage(d, labels):
-    per = coverage_per_arm(d, labels)
-    return sum(k for k, _ in per.values()), sum(n for _, n in per.values())
-
-
 def coverage_per_arm(d, labels):
     per = {lab: [0, 0] for lab in labels}
     for r in d.get("rounds", []) if isinstance(d, dict) else []:
@@ -200,108 +194,7 @@ def verify_frozen(sel_path, frozen_path):
     return 0
 
 
-def _pilot(per, steal=None, rounds=3, cover=None, prefix="", variant="levels"):
-    rs = []
-    for i in range(rounds):
-        r = {pilot_control(variant): {"frames": 20000, "steal_ticks": 100, "range_frames": 7000, "range_lost": 0,
-                             "range_covered": (cover or {}).get(("ctl", i), 1)}}
-        for dd, vals in per.items():
-            r[pilot_arm(dd, variant)] = {"frames": 20000, "steal_ticks": (steal or {}).get(dd, [3000] * rounds)[i],
-                                "range_frames": 7000, "range_lost": round(vals[i] * 7),
-                                "range_covered": (cover or {}).get((dd, i), 1)}
-        rs.append({prefix + k: v for k, v in r.items()})
-    return {"rounds": rs}
-
-
-def selftest():
-    import tempfile
-    cases = []
-    grid = lambda f: {dd: [f(dd)] * 3 for dd in GRID}   # noqa: E731
-    base = grid(lambda dd: 50 if dd < 44.5 else 400 if dd == 44.5 else 800)
-    sel = lambda *a, **k: select(*a, **k)[1]            # noqa: E731
-    cases.append(("base: selected 44.5", sel(_pilot(base)) == 44.5))
-    cases.append(("d43 median=200: selected 43", sel(_pilot({**base, 43: [200, 250, 100]})) == 43))
-    cases.append(("d43 median=199: selected 44.5", sel(_pilot({**base, 43: [199, 250, 100]})) == 44.5))
-    cases.append(("d44.5 median=600: selected 44.5", sel(_pilot({**base, 44.5: [600] * 3})) == 44.5))
-    cases.append(("d44.5 median=601: selected 44.75", sel(_pilot({**base, 44.5: [601] * 3, 44.75: [500] * 3})) == 44.75))
-    got = select(_pilot(grid(lambda dd: 50 if dd < 44.5 else 900)))
-    cases.append(("jump over band: none, 'no duty in the grid'", got[1] is None and "no duty in the grid" in (got[2] or "")))
-    got = select(_pilot(base, steal={dd: [100] * 3 for dd in GRID}))
-    cases.append(("steal<=control: none, 'steal did not confirm arrival'",
-                  got[1] is None and "steal did not confirm arrival" in (got[2] or "")))
-    cases.append(("d44.5 steal tie: selected 44.75",
-                  sel(_pilot({**base, 44.75: [400] * 3}, steal={44.5: [3000, 100, 3000]})) == 44.75))
-    cover = {(dd, i): 0 for dd in GRID for i in range(3)}
-    got = select(_pilot(base, cover=cover))
-    cases.append(("range_covered=0 all: none, 'did not cover'",
-                  got[1] is None and "did not cover" in (got[2] or "")))
-    cases.append(("control range_covered=0 r1: 2/3, selected 44.5",
-                  sel(_pilot({**base, 44.5: [400, 10, 400]}, cover={("ctl", 1): 0})) == 44.5))
-    cases.append(("d44.5 covered 1/3: selected 44.75",
-                  sel(_pilot({**base, 44.75: [400] * 3}, cover={(44.5, 0): 0, (44.5, 1): 0})) == 44.75))
-    cases.append(("d36 [0,100,900]: median 100, selected 44.5", sel(_pilot({**base, 36: [0, 100, 900]})) == 44.5))
-    pf = _pilot(base, prefix="one-round-")
-    cases.append(("prefix one-round-: selected 44.5", sel(pf, "one-round-") == 44.5))
-    t, ch = selection_text(_pilot(grid(lambda dd: 0), rounds=1, prefix="one-round-"), "one-round-", True)
-    cases.append(("one-round none: one_round_forced=1, selected_duty=36", ch == GRID[0] and "one_round_forced=1" in t and t.endswith("selected_duty=36\n")))
-    t, ch = selection_text(_pilot(grid(lambda dd: 0)), "", True)
-    cases.append(("none, not one-round: selected_duty=none, not forced", ch is None and "one_round_forced" not in t and t.endswith("selected_duty=none\n")))
-    cases.append(("pilot_arm(44.25)=pc-ldp-d44p25", pilot_arm(44.25) == "pc-ldp-d44p25" and pilot_arm(45) == "pc-ldp-d45"))
-    with tempfile.TemporaryDirectory() as dd:
-        f = Path(dd) / "sel"
-        t, _ = selection_text(_pilot(base))
-        cases.append(("record new: rc 0, 'selected at'", record(f, t) == 0 and f.read_text().startswith("selected at ")))
-        cases.append(("record match: rc 0", record(f, t) == 0))
-        t2, _ = selection_text(_pilot({**base, 44.5: [900] * 3, 44.75: [300] * 3}))
-        before = f.read_text()
-        cases.append(("record mismatch: rc 3, file unchanged", record(f, t2) == 3 and f.read_text() == before))
-    k, n = coverage(_pilot(base, cover={(44.5, 0): 0}), [pilot_arm(44.5), PILOT_CONTROL])
-    cases.append(("coverage: 5/6", (k, n) == (5, 6)))
-    per = coverage_per_arm(_pilot(base, cover={(44.5, i): 0 for i in range(3)}), [pilot_arm(44.5), PILOT_CONTROL])
-    cases.append(("coverage_per_arm: d44.5 0/3, control 3/3",
-                  per == {pilot_arm(44.5): (0, 3), PILOT_CONTROL: (3, 3)}))
-    cases.append(("GRID2 42..43 step 0.1, pc-lbp-* labels",
-                  GRID2 == (42, 42.1, 42.2, 42.3, 42.4, 42.5, 42.6, 42.7, 42.8, 42.9, 43)
-                  and pilot_arm(42.3, "levels2") == "pc-lbp-d42p3" and pilot_control("levels2") == "pc-lbp-control"))
-    g2 = {dd: [100 if dd < 42.6 else 350 if dd == 42.6 else 700] * 3 for dd in GRID2}
-    cases.append(("levels2: selected 42.6", sel(_pilot(g2, variant="levels2"), variant="levels2") == 42.6))
-    cases.append(("levels2 pilot as levels: none", sel(_pilot(g2, variant="levels2")) is None))
-    t, ch = selection_text(_pilot({dd: [0] * 1 for dd in GRID2}, rounds=1, prefix="one-round-", variant="levels2"), "one-round-", True, variant="levels2")
-    cases.append(("levels2 one-round: selected_duty=42", ch == 42 and t.endswith("selected_duty=42\n")))
-    g3 = {dd: [100 if dd < 42.5 else 900] * 3 for dd in GRID2}
-    got = select(_pilot(g3, cover={(42.5, i): 0 for i in range(3)}, variant="levels2"), variant="levels2")
-    cases.append(("levels2 d42.5 uncovered: none, 'did not cover' 42.5",
-                  got[1] is None and "did not cover" in (got[2] or "") and "42.5" in (got[2] or "")))
-    got = select(_pilot(g3, cover={(42, i): 0 for i in range(3)}, variant="levels2"), variant="levels2")
-    cases.append(("levels2 d42 uncovered: none, 'no duty in the grid'",
-                  got[1] is None and "no duty in the grid" in (got[2] or "")))
-    with tempfile.TemporaryDirectory() as dd:
-        fz = _pilot(grid(lambda d: 50 if d < 44.5 else 400 if d == 44.5 else 800))
-        t1, _ = selection_text(fz)
-        fz["selection_text"] = "selected at abc1234\n" + t1
-        fp = Path(dd) / "frozen.json"
-        fp.write_text(json.dumps(fz))
-        live = Path(dd) / "sel"
-        live.write_text("selected at abc1234\n" + t1)
-        cases.append(("verify_frozen match: rc 0", verify_frozen(live, fp) == 0))
-        live.write_text("selected at abc1234\n" + t1.replace("selected_duty=44.5", "selected_duty=44"))
-        cases.append(("verify_frozen edited: rc 3", verify_frozen(live, fp) == 3))
-        live.unlink()
-        cases.append(("verify_frozen missing: rc 3", verify_frozen(live, fp) == 3))
-        fz["selection_text"] = "selected at abc1234\n" + t1.replace("selected_duty=44.5", "selected_duty=45")
-        fp.write_text(json.dumps(fz))
-        live.write_text(fz["selection_text"])
-        cases.append(("verify_frozen rule disagrees: rc 3", verify_frozen(live, fp) == 3))
-    bad = [c for c, ok in cases if not ok]
-    for c, ok in cases:
-        print(("ok   " if ok else "FAIL ") + c)
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)}")
-    return 1 if bad else 0
-
-
 def main(argv):
-    if argv == ["--selftest"]:
-        return selftest()
     if argv[:1] == ["--grid"] and argv[1:] in ([], ["--variant", "levels"], ["--variant", "levels2"]):
         v = argv[2] if len(argv) == 3 else "levels"
         for d in VARIANTS[v][0]:

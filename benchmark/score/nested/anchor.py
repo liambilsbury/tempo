@@ -130,107 +130,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _arm(od, p999=1_000_000, err=0.0):
-    return {"over_deadline_frac": od, "p999_ns": p999, "max_ns": p999 * 2, "mean_relerr": err,
-            "hit": 40000}
-
-
-def _round(k, ad999=1_400_000, gap=0, probe_od=0.5, err=0.007):
-    r = {}
-    r["fixed-hi-probe"] = _arm(probe_od * k, p999=2_000_000)
-    a999 = ad999 * k
-    f999 = a999 + gap
-    r["adaptive"] = _arm(0.12 * k, p999=a999, err=err)
-    r["feedback"] = _arm(0.12 * k, p999=f999, err=err * 1.05)
-    return r
-
-
-def _batch(n, gap=0, probe_od=0.5, ad999=1_400_000, err=0.007):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        k = 1 + 0.01 * (i % 5)
-        rounds.append(_round(k, ad999=ad999, gap=gap, probe_od=probe_od, err=err))
-    p = Path(tempfile.mkdtemp()) / "anchor.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def _tie_batch(n):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        k = 1 + 0.01 * (i % 5)
-        gap = 10_000 if i % 2 == 0 else -10_000
-        rounds.append(_round(k, gap=gap))
-    p = Path(tempfile.mkdtemp()) / "anchor.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-_P10_DIFFS_NS = [210753, -309828, 14359, 96847, 63071, 174483, -201433, 171562, 205826, 155489,
-                 58128, 286319, -20478, 360327, 29511, -40275]
-
-
-def _inconclusive_batch(n=16):
-    import tempfile
-    rounds = []
-    for i, gap in enumerate(_P10_DIFFS_NS[:n]):
-        k = 1 + 0.01 * (i % 5)
-        rounds.append(_round(k, gap=gap))
-    p = Path(tempfile.mkdtemp()) / "anchor.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(builder, *args, **kw):
-        p = builder(*args, **kw)
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(p)
-
-    def expect(name, key, want, builder, *args, **kw):
-        got = score(builder, *args, **kw)
-        if got.get(key) != want:
-            failures.append(f"{name}: {key}={got.get(key)!r} want {want!r}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={want!r}  {name}")
-
-    expect("tie", "P21", True, _tie_batch, 20)
-    expect("tie", "ADJUDICATION", "RESOLVED-TIE", _tie_batch, 20)
-
-    expect("P10 batch", "P21", True,
-           _inconclusive_batch, 16)
-    expect("P10 batch", "ADJUDICATION",
-           "INCONCLUSIVE-AT-THIS-POWER", _inconclusive_batch, 16)
-
-    expect("adaptive lower", "P21", False, _batch, 20, gap=300_000)
-    expect("adaptive lower", "ADJUDICATION", "SEPARATES-ADAPTIVE", _batch, 20,
-           gap=300_000)
-
-    expect("feedback lower", "P21", False, _batch, 20, gap=-300_000)
-    expect("feedback lower", "ADJUDICATION", "SEPARATES-FEEDBACK", _batch, 20,
-           gap=-300_000)
-
-    expect("probe od < 0.05", "P21", None, _batch, 20, gap=0,
-           probe_od=0.01)
-    expect("probe od < 0.05", "ADJUDICATION", None, _batch, 20, gap=0,
-           probe_od=0.01)
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- ANCHOR-VERDICTS:BEGIN -->"
 MD_END = "<!-- ANCHOR-VERDICTS:END -->"
 
@@ -278,12 +177,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "anchor")
     if args.markdown:

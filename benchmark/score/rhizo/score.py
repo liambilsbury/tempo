@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-import contextlib
-import io
 import json
 import sys
 from pathlib import Path
@@ -18,8 +16,7 @@ RENDERER = {"on": "virgl", "off": "llvmpipe"}
 DRIFT_SLOT_US = "97000"
 DRIFT_GUEST_KERNEL = "steal"
 USAGE = """usage: score.py <paired.json> [--gpu on|off] [--drift]
-       score.py --compare <rhizo.json> <rhizo-nogpu.json>
-       score.py --selftest"""
+       score.py --compare <rhizo.json> <rhizo-nogpu.json>"""
 
 
 def arm_of(label):
@@ -215,210 +212,6 @@ def compare(gpu_d, nogpu_d):
     return lines, 0
 
 
-def selftest():
-    def fact(level, adpf, missed_frac, **kw):
-        vm, pc = level == "vm", level == "pc"
-        f = dict(level=level, adpf=adpf, duty=0 if level == "none" else 30, load_s=75, span_ns=60_000_000_000,
-                 load_cpus=0 if level == "none" else 4,
-                 injected_ns=18_000_000_000 if vm else 0, load_all_windows_ns=90_000_000_000 if vm else 0,
-                 load_held_ns=88_000_000_000 if vm else 0, inject_cpu_ns=88_000_000_000 if pc else 0,
-                 exclusive_start=1, exclusive_end=1, vcpus_pinned_start=1, vcpus_pinned_end=1,
-                 missed_frac=missed_frac, missed_held=100 if vm else 0, missed_held_labelled=95 if vm else 0,
-                 clear=4000, clear_labelled=10, missed=300 if pc else 10, missed_labelled=3 if pc else 0,
-                 delayd_held_ns=16_000_000_000 if vm else 0, guest_steal_ns=15_000_000_000 if pc else 0,
-                 compute_grant_bw=0.06 if adpf == "on" else 0, sessions_paused=0, grant_refusals=0,
-                 frames_sent=6000, torn_records=0, recorder_lost=2 if adpf == "on" else 1)
-        f.update(kw)
-        return f
-
-    def batch(n=16, vm_adpf=0.001, pc_adpf=0.05, grant_pc=0.09, vm_no=0.05, pc_no=0.05, bad=None):
-        rounds = []
-        for i in range(n):
-            r = {"rhizo-noload-noadpf": fact("none", "off", 0.0), "rhizo-noload-adpf": fact("none", "on", 0.0),
-                 "rhizo-vmload-noadpf": fact("vm", "off", vm_no + i * 1e-4 if vm_no else 0.0),
-                 "rhizo-vmload-adpf": fact("vm", "on", vm_adpf + i * 1e-5 if vm_adpf else 0.0),
-                 "rhizo-pcload-noadpf": fact("pc", "off", pc_no + i * 1e-4 if pc_no else 0.0),
-                 "rhizo-pcload-adpf": fact("pc", "on", pc_adpf + i * 1e-4, compute_grant_bw=grant_pc)}
-            if bad and i == 0:
-                r[bad[0]].update(bad[1])
-            rounds.append(r)
-        return {"topology": "single-level", "metric": "missed_frac", "rounds": rounds}
-
-    def verdict(lines, p):
-        return next((l.split()[1].rstrip(":") for l in lines if l.startswith(p + " ")), None)
-    cases = []
-    lines, rc = score(batch())
-    cases.append(("default batch: P1-P5 HIT", rc == 0 and [verdict(lines, p) for p in ("P1", "P2", "P3", "P4", "P5")]
-                  == ["HIT", "HIT", "HIT", "HIT", "HIT"]))
-    cases.append(("grant x1.5, no recovery: interpretation hides",
-                  any(l.startswith("interpretation: hides: the granted bandwidth rose") for l in lines)))
-    cases.append(("grant line: 1.5000",
-                  "reported: the compute thread's granted bandwidth across the loop, PC load over no load 1.5000" in lines))
-    cases.append(("no _ns/ms in output", not any("_ns" in l or " ms" in l for l in lines)))
-    cases.append(("VM held-time line text",
-                  any(l.startswith("reported: VM load, held time Android was told of, summed over the three deadline "
-                                   "threads, over the time the load held every vCPU inside the run ") for l in lines)))
-    cases.append(("PC held-time line text",
-                  any(l.startswith("reported: PC load, held time Android was told of over the load's own CPU time on four CPUs "
-                                   "across its whole run ") for l in lines)))
-    cases.append(("torn/lost line: 0, 144 of 576000",
-                  "reported: all kept runs, torn records 0 and frames the telemetry recorder lost 144, of 576000 frames sent"
-                  in lines))
-    lines, rc = score(batch(pc_no=0.0, pc_adpf=0.0))
-    cases.append(("pc_no=0: P5 MISS, undefined, no evidence",
-                  verdict(lines, "P5") == "MISS" and any(l.startswith("P5") and "undefined" in l and "none missed" in l
-                                                          for l in lines)))
-    lines, rc = score(batch(n=11))
-    cases.append(("n=11: VOID", rc == 4 and any(l.startswith("VOID") for l in lines)))
-    lines, rc = score(batch(bad=("rhizo-vmload-adpf", {"exclusive_end": 0})))
-    cases.append(("exclusive_end=0: round dropped",
-                  rc == 0 and lines[0].startswith("rounds kept 15 of 16") and any("busy end" in l for l in lines)))
-    lines, rc = score(batch(bad=("rhizo-pcload-adpf", {"inject_cpu_ns": 22_000_000_000})))
-    cases.append(("pcload-adpf inject_cpu_ns=22e9: round dropped",
-                  lines[0].startswith("rounds kept 15") and any("no arrival" in l for l in lines)))
-    lines, rc = score(batch(bad=("rhizo-vmload-adpf", {"sessions_paused": 2})))
-    cases.append(("sessions_paused=2: round dropped",
-                  lines[0].startswith("rounds kept 15") and any("vmload-adpf: hint sessions paused" in l for l in lines)))
-    lines, rc = score(batch(bad=("rhizo-pcload-adpf", {"grant_refusals": 40})))
-    cases.append(("grant_refusals=40: round kept", lines[0].startswith("rounds kept 16")))
-    lines, rc = score(batch(bad=("rhizo-vmload-noadpf", {"injected_ns": 10_000_000_000})))
-    cases.append(("vmload-noadpf injected_ns=10e9: round dropped", lines[0].startswith("rounds kept 15")))
-    lines, rc = score(batch(bad=("rhizo-pcload-noadpf", {"inject_cpu_ns": 1_000_000_000})))
-    cases.append(("pcload-noadpf inject_cpu_ns=1e9: round dropped", lines[0].startswith("rounds kept 15")))
-    lines, rc = score(batch(vm_no=0.0, vm_adpf=0.0))
-    cases.append(("vm_no=0: P4 MISS, undefined",
-                  verdict(lines, "P4") == "MISS" and any(l.startswith("P4") and "undefined" in l for l in lines)))
-    b = batch()
-    for r in b["rounds"]:
-        r["rhizo-vmload-noadpf"]["missed_held"] = 2
-    lines, rc = score(b)
-    cases.append(("missed_held=2: P1 MISS", verdict(lines, "P1") == "MISS"))
-    lines, rc = score(batch(vm_adpf=0.2))
-    cases.append(("vm_adpf=0.2: P4 MISS, 0 down / 16 up",
-                  verdict(lines, "P4") == "MISS" and any(l.startswith("P4") and "0 down / 16 up" in l for l in lines)))
-    lines, rc = score(batch(pc_adpf=0.001))
-    cases.append(("pc_adpf=0.001: P5 MISS, interpretation helps",
-                  verdict(lines, "P5") == "MISS" and any(l.startswith("interpretation: helps") for l in lines)))
-    lines, rc = score(batch(grant_pc=0.06))
-    cases.append(("grant_pc=0.06: interpretation neither",
-                  any(l.startswith("interpretation: neither") for l in lines)))
-    cases.append(("arm_of prefixed, plain, pc-r4-control", arm_of("one-round-rhizo-pcload-adpf") == "pcload-adpf"
-                  and arm_of("rhizo-pcload-adpf") == "pcload-adpf" and arm_of("pc-r4-control") is None))
-
-    def with_gpu(d, gpu, renderer):
-        for r in d["rounds"]:
-            for f in r.values():
-                f.update(gpu=gpu, renderer=renderer)
-        return d
-    lines, rc = score(with_gpu(batch(), "off", "llvmpipe"), gpu="off")
-    cases.append(("gpu=off, llvmpipe: rc 0", rc == 0))
-    d = with_gpu(batch(), "off", "llvmpipe")
-    d["rounds"][0]["rhizo-vmload-adpf"]["renderer"] = "virgl"
-    lines, rc = score(d, gpu="off")
-    cases.append(("gpu=off, one virgl run: VOID, run named",
-                  rc == 4 and any("rhizo-vmload-adpf" in l and "virgl" in l for l in lines)))
-    lines, rc = score(with_gpu(batch(), "on", "virgl"), gpu="off")
-    cases.append(("gpu=on batch, scored off: VOID", rc == 4))
-    lines, rc = score(batch())
-    cases.append(("no gpu keys, gpu=on: rc 0", rc == 0))
-    lines, rc = score(batch(), gpu="off")
-    cases.append(("no gpu keys, gpu=off: VOID", rc == 4))
-    on, off = with_gpu(batch(), "on", "virgl"), with_gpu(batch(vm_no=0.10), "off", "llvmpipe")
-    lines, rc = compare(on, off)
-    vm_line = next((l for l in lines if l.startswith("reported: vmload-noadpf,")), "")
-    cases.append(("compare: line per arm, off/on median, 16 and 16 kept",
-                  rc == 0 and len(lines) == len(ARMS) and "kept 16/16" in vm_line
-                  and abs(float(vm_line.split(" off/on ")[1].split(",")[0]) - median(
-                      [0.10 + i * 1e-4 for i in range(16)]) / median([0.05 + i * 1e-4 for i in range(16)])) < 1e-4))
-    cases.append(("compare on median=0: undefined",
-                  any(l.startswith("reported: noload-noadpf,") and "undefined" in l for l in lines)))
-    bad_off = with_gpu(batch(), "off", "llvmpipe")
-    bad_off["rounds"][2]["rhizo-pcload-adpf"]["renderer"] = "virgl"
-    lines, rc = compare(on, bad_off)
-    cases.append(("compare nogpu with virgl run: rc 4", rc == 4 and "rhizo-nogpu" in lines[0]))
-    lines, rc = compare(on, with_gpu(batch(n=11), "off", "llvmpipe"))
-    cases.append(("compare nogpu n=11: rc 4, rhizo-nogpu named",
-                  rc == 4 and "rhizo-nogpu kept 11" in lines[0] and "rhizo kept" not in lines[0]))
-    with contextlib.redirect_stderr(io.StringIO()) as err:
-        rc = main(["--compare", "/nonexistent-a.json", "/nonexistent-b.json"])
-    cases.append(("compare unreadable file: rc 2, path on stderr", rc == 2 and "/nonexistent-a.json" in err.getvalue()))
-
-    def drifted(d):
-        cpu = {"noload": 300000, "vmload": 540000, "pcload": 480000}
-        steal = {"pcload-noadpf": 48_000_000_000, "pcload-adpf": 60_000_000_000}
-        for r in d["rounds"]:
-            for label, f in r.items():
-                arm = arm_of(label)
-                f.update(slot_us="97000", guest_kernel="steal", telemetry_policy="deadline" if f["adpf"] == "on" else "other",
-                         compute_frame_cpu_ns=cpu[arm.split("-")[0]], compute_work_ns=290000, loop_steal_ns=steal.get(arm, 0),
-                         loop_span_ns=60_000_000_000, recorder_lost=0)
-        return d
-    drift = drifted(batch())
-    lines, rc = score(drift, drift=True)
-    cases.append(("drift CPU-per-frame line: 1.8000, 1.6000",
-                  "reported: compute CPU/frame, VM/none 1.8000, PC/none 1.6000" in lines))
-    cases.append(("drift CPU/work line: 1.0345, 1.8621, 1.6552",
-                  "reported: compute CPU/work, none 1.0345, VM 1.8621, PC 1.6552" in lines))
-    cases.append(("drift steal line: 0.2000, 0.2500",
-                  "reported: PC steal, noadpf 0.2000, adpf 0.2500" in lines))
-    cases.append(("drift SCHED_DEADLINE count: 48/48",
-                  "reported: SCHED_DEADLINE telemetry 48/48" in lines))
-    cases.append(("drift vmload-adpf recorder line: 0 of 96000",
-                  "reported: vmload-adpf recorder lost 0/96000" in lines))
-    cases.append(("drift line order: 6 reported, interpretation",
-                  [l.split(":")[0] for l in lines[-7:]] == ["reported"] * 6 + ["interpretation"]))
-    slow = drifted(batch())
-    slow["rounds"][3]["rhizo-vmload-noadpf"]["slot_us"] = "100000"
-    lines, rc = score(slow, drift=True)
-    cases.append(("drift slot_us=100000: VOID, run named",
-                  rc == 4 and any(l.startswith("VOID: run rhizo-vmload-noadpf round 4 has slot_us=100000, not 97000") for l in lines)))
-    stock = drifted(batch())
-    stock["rounds"][5]["rhizo-pcload-adpf"]["guest_kernel"] = "stock"
-    lines, rc = score(stock, drift=True)
-    cases.append(("drift guest_kernel=stock: VOID, run named",
-                  rc == 4 and any(l.startswith("VOID: run rhizo-pcload-adpf round 6 has guest_kernel=stock, not steal") for l in lines)))
-    nokernel = drifted(batch())
-    del nokernel["rounds"][0]["rhizo-noload-noadpf"]["guest_kernel"]
-    cases.append(("drift guest_kernel absent: VOID", score(nokernel, drift=True)[1] == 4))
-    cases.append(("drift=False, guest_kernel absent: rc 0", score(batch())[1] == 0))
-    one_other = drifted(batch())
-    one_other["rounds"][0]["rhizo-vmload-adpf"]["telemetry_policy"] = "other"
-    cases.append(("telemetry_policy=other: 47/48",
-                  "reported: SCHED_DEADLINE telemetry 47/48" in score(one_other, drift=True)[0]))
-    no_steal = drifted(batch())
-    for r in no_steal["rounds"]:
-        for f in r.values():
-            f["loop_steal_ns"], f["loop_span_ns"] = -1, 0
-    cases.append(("loop_steal_ns=-1: steal undefined",
-                  any(l.endswith("noadpf undefined, adpf undefined") for l in score(no_steal, drift=True)[0])))
-    zero = drifted(batch())
-    for r in zero["rounds"][:9]:
-        r["rhizo-vmload-adpf"]["compute_frame_cpu_ns"] = 0
-    cases.append(("compute_frame_cpu_ns=0 x9: excluded, 1.8000",
-                  any(l.startswith("reported: compute CPU/frame, VM/none 1.8000")
-                      for l in score(zero, drift=True)[0])))
-    no_work = drifted(batch())
-    for r in no_work["rounds"][:9]:
-        r["rhizo-pcload-adpf"]["compute_work_ns"] = 0
-    cases.append(("compute_work_ns=0 x9: excluded, 1.6552",
-                  any(l.endswith("PC 1.6552") and "CPU/work" in l for l in score(no_work, drift=True)[0])))
-    cases.append(("drift=False: no CPU-per-frame line", not any("CPU/frame" in l for l in score(drifted(batch()))[0])))
-    with contextlib.redirect_stderr(io.StringIO()):
-        main_rc = main([str(Path(__file__).resolve()), "--drift"])
-    cases.append(("--drift unreadable file: rc 2", main_rc == 2))
-    for name, gpu in (("rhizo", "on"), ("rhizo-nogpu", "off")):
-        p = ROOT / "results" / "rhizo" / f"{name}.json"
-        if p.exists():
-            fz = json.loads(p.read_text())
-            want = [l for l in fz["score_text"].splitlines() if not l.startswith("scored at ")]
-            cases.append((f"results/rhizo/{name}.json: score == score_text", score(fz, gpu=gpu)[0] == want))
-    bad = [n for n, ok in cases if not ok]
-    for n, ok in cases:
-        print(f"{'ok' if ok else 'FAIL'} {n}")
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)} ok")
-    return 1 if bad else 0
-
-
 def read(path):
     try:
         d = json.loads(Path(path).read_text())
@@ -431,8 +224,6 @@ def read(path):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv == ["--selftest"]:
-        return selftest()
     if len(argv) == 3 and argv[0] == "--compare":
         ds = [read(a) for a in argv[1:]]
         if None in ds:

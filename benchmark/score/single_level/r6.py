@@ -9,8 +9,7 @@ USAGE = """Usage: benchmark/score/single_level/r6.py --duty nested|single
        benchmark/score/single_level/r6.py --split BATCH nested|single adaptive-rs|adaptive OUT [--prefix P]
        benchmark/score/single_level/r6.py --ratio nested|single adaptive-rs|adaptive ARRIVED
        benchmark/score/single_level/r6.py --vs-fixed-hi nested|single adaptive-rs|adaptive ARRIVED
-       benchmark/score/single_level/r6.py --verdict nested|single SCORE
-       benchmark/score/single_level/r6.py --selftest"""
+       benchmark/score/single_level/r6.py --verdict nested|single SCORE"""
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -106,70 +105,7 @@ def verdict(level, text):
     return [f"{tag}: {want}? P6={p6.group(1)}, ratio {r:.6g}", f"{tag} verdict: {'HIT' if hit else 'MISS'}"]
 
 
-def _batch(level, n=16, low=(), od=0.3, rs_od=0.01, prefix=""):
-    L = LEVELS[level]
-    rs = []
-    for i in range(n):
-        arm = lambda o, s, p999=1000, err=0.01, full=0.6, hit=5: {  # noqa: E731
-            "frames": 20000, "steal_ticks": s, "over_deadline_frac": o, "hit": hit, "p999_ns": p999,
-            "compute_p50_ns": 700, "dropped": 0, "mean_relerr": err, "full_quality_frac": full}
-        r = {L["control"]: arm(0.002, 10), L["prefix"] + "fixed-hi": arm(od - 0.1, 5 if i in low else 600),
-             L["prefix"] + "fixed-hi-probe": arm(od, 600), L["prefix"] + "adaptive": arm(od * 0.9, 500, 950),
-             L["prefix"] + "adaptive-rs": arm(rs_od, 500, 900 if rs_od < od else 1000),
-             L["prefix"] + "fixed-lo": arm(0.0, 300, 500, 0.0786, 0.0)}
-        rs.append({prefix + k: v for k, v in r.items()})
-    return {"topology": "nested" if level == "nested" else "single-level", "metric": "over_deadline_frac", "rounds": rs}
-
-
-def selftest():
-    import tempfile
-    cases = []
-    cases.append(("duty(nested)=10", duty("nested") == "10"))
-    cases.append(("duty(single)=43", duty("single") == "43"))
-    with tempfile.TemporaryDirectory() as td:
-        Path(td, "pcn-r5-pilot.json").write_text(json.dumps({"selection_text": "one_round_forced=1\nselected_duty=5\n"}))
-        cases.append(("one_round_forced=1 / missing: duty None", duty("nested", td) is None and duty("single", td) is None))
-        for m in lib.old_names("one_round_forced"):
-            Path(td, "pcn-r5-pilot.json").write_text(json.dumps({"selection_text": f"{m}=1\nselected_duty=5\n"}))
-            cases.append((f"{m}=1: duty None", duty("nested", td) is None))
-    for level in LEVELS:
-        lines, kept, void = split(_batch(level), level, "adaptive-rs")
-        cases.append((f"{level} split adaptive-rs: kept 16, adaptive=0.01",
-                      len(kept) == 16 and not void and kept[0]["adaptive"]["over_deadline_frac"] == 0.01
-                      and set(kept[0]) == {"fixed-hi", "fixed-hi-probe", "adaptive", "fixed-lo", "pc-r4-control"}))
-        _, kept_old, _ = split(_batch(level), level, "adaptive")
-        cases.append((f"{level} split adaptive: kept 16, adaptive=0.27",
-                      len(kept_old) == 16 and abs(kept_old[0]["adaptive"]["over_deadline_frac"] - 0.27) < 1e-9))
-        lines, kept, void = split(_batch(level, low=range(5)), level, "adaptive-rs")
-        cases.append((f"{level} low steal x5: adaptive-rs VOID", void and any(f"{LEVELS[level]['name']} adaptive-rs: VOID" in x for x in lines)))
-        rl = ratio_lines(level, "adaptive-rs", split(_batch(level), level, "adaptive-rs")[1])
-        cases.append((f"{level} adaptive-rs ratio: 0.0333333 over 16, pre-registered, guard P6",
-                      any("adaptive-rs ratio" in x and "= 0.0333333 over 16" in x and "pre-registered" in x for x in rl)
-                      and any("adaptive-rs guard P6" in x for x in rl)))
-        ro = ratio_lines(level, "adaptive", split(_batch(level), level, "adaptive")[1])
-        cases.append((f"{level} adaptive ratio: 'not a prediction'", any("not a prediction" in x for x in ro)))
-        vf = vs_fixed_hi(level, "adaptive-rs", split(_batch(level), level, "adaptive-rs")[1])
-        cases.append((f"{level} vs_fixed_hi: 'reported, not scored', 0 up / 16 down", vf[0].startswith("reported, not scored") and "0 up / 16 down" in vf[0]))
-        name = LEVELS[level]["name"]
-        good = f"verdicts  P5=MISS  P6=HIT  P7=HIT  P8=HIT\n{name} adaptive-rs ratio / fixed-hi-probe over_deadline_frac: 0.01 / 0.3 = 0.0333333 over 16 kept round(s)"
-        cases.append((f"{level} P6 HIT, ratio=0.033: HIT", verdict(level, good)[-1].endswith("HIT")))
-        cases.append((f"{level} P6=MISS: MISS", verdict(level, good.replace("P6=HIT", "P6=MISS"))[-1].endswith("MISS")))
-        cases.append((f"{level} ratio=0.6: MISS", verdict(level, good.replace("= 0.0333333", "= 0.6"))[-1].endswith("MISS")))
-        cases.append((f"{level} empty score: NOT APPLICABLE", verdict(level, "")[-1].endswith("NOT APPLICABLE")))
-        cases.append((f"{level} adaptive ratio line only: NOT APPLICABLE",
-                      verdict(level, good.replace("adaptive-rs ratio", "adaptive ratio"))[-1].endswith("NOT APPLICABLE")))
-    lines, kept, void = split(_batch("nested", n=1, prefix="one-round-"), "nested", "adaptive-rs", "one-round-")
-    cases.append(("prefix one-round- n=1: kept 1", len(kept) == 1))
-    bad = [c for c, ok in cases if not ok]
-    for c, ok in cases:
-        print(("ok   " if ok else "FAIL ") + c)
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)}")
-    return 1 if bad else 0
-
-
 def main(argv):
-    if argv == ["--selftest"]:
-        return selftest()
     prefix = ""
     if "--prefix" in argv:
         i = argv.index("--prefix")

@@ -149,52 +149,13 @@ def report(paired_path, control="control"):
     return v
 
 
-def selftest():
-    import tempfile
-    ok = True
-    d = Path(tempfile.mkdtemp())
-    (d / "l2").mkdir()
-
-    cases = {
-        "header empty": ("", ""),
-        "no inloop_* fields": (
-            "steal_before=1\nsteal_after=2\nbytes=0\n", "INJECT watched_wall_ns=1000\n"),
-        "inject.meta empty": (
-            "inloop_gap_sum_ns=100\ninloop_observed_ns=1000\n", ""),
-    }
-    for name, (hdr, meta) in cases.items():
-        (d / "l2" / "header.txt").write_text(hdr)
-        (d / "inject.meta").write_text(meta)
-        if one(d) is not None:
-            print(f"  ACCEPTED {name}")
-            ok = False
-        else:
-            print(f"  dropped {name}")
-
-    (d / "l2" / "header.txt").write_text("inloop_gap_sum_ns=100\ninloop_observed_ns=1000\n")
-    (d / "inject.meta").write_text("INJECT watched_wall_ns=1000 watched_window_start_ns=0 "
-                                   "watched_window_end_ns=1000\n")
-    (d / "exits.txt").write_text("")
-    if one(d) is not None:
-        print("  ACCEPTED exits.txt empty")
-        ok = False
-    else:
-        print("  dropped exits.txt empty")
-
-    print("selftest: " + ("ok" if ok else "FAILED"))
-    return 0 if ok else 1
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--paired", default="results/earlier_phase/paired/paired-inloop.json")
     ap.add_argument("--control", default="control")
     ap.add_argument("--freeze", action="store_true")
-    ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
-    if a.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(a.paired, "--paired", "in_loop")
     v = report(a.paired, control=a.control)

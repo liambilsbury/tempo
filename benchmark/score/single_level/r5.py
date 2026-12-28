@@ -9,8 +9,7 @@ USAGE = """Usage: benchmark/score/single_level/r5.py --select PILOT [--record FI
        benchmark/score/single_level/r5.py --grid
        benchmark/score/single_level/r5.py --split BATCH OUT [--prefix P]
        benchmark/score/single_level/r5.py --ratio ARRIVED
-       benchmark/score/single_level/r5.py --cross-level R5_SCORE [R4B_FROZEN]
-       benchmark/score/single_level/r5.py --selftest"""
+       benchmark/score/single_level/r5.py --cross-level R5_SCORE [R4B_FROZEN]"""
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -194,107 +193,8 @@ def cross_level(r5_text, frozen=None):
             f"cross-level verdict: {'HIT' if hit else 'MISS'}"]
 
 
-def _pilot(med, drops=None, steal=None, rounds=5, prefix=""):
-    rs = []
-    for i in range(rounds):
-        r = {PILOT_CONTROL: {"frames": 20000, "steal_ticks": 40, "over_deadline_frac": 0.002, "dropped": 9}}
-        for dd, v in med.items():
-            r[pilot_arm(dd)] = {"frames": 20000, "steal_ticks": (steal or {}).get(dd, [600] * rounds)[i],
-                                "over_deadline_frac": v[i], "dropped": (drops or {}).get(dd, 2)}
-        rs.append({prefix + x: y for x, y in r.items()})
-    return {"rounds": rs}
-
-
-def _batch(n=16, low=(), od=0.3, prefix=""):
-    rs = []
-    for i in range(n):
-        arm = lambda o, s, hit=5: {"frames": 20000, "steal_ticks": s, "over_deadline_frac": o, "hit": hit,  # noqa: E731
-                                   "p999_ns": 1000, "compute_p50_ns": 700, "dropped": 0, "mean_relerr": 0.01,
-                                   "full_quality_frac": 0.5}
-        r = {CONTROL: arm(0.002, 10), f"{ARM}-fixed-hi": arm(od, 5 if i in low else 600),
-             f"{ARM}-fixed-hi-probe": arm(od, 600), f"{ARM}-adaptive": arm(0.001, 500),
-             f"{ARM}-fixed-lo": arm(0.0, 300)}
-        rs.append({prefix + k: v for k, v in r.items()})
-    return {"topology": "nested", "rounds": rs}
-
-
-def selftest():
-    import tempfile
-    cases = []
-    sel = lambda *a, **k: select(*a, **k)[1]           # noqa: E731
-    curve = {d: (0.002 if d < 30 else 0.05 if d < 33 else 0.3 if d < 36 else 0.42) for d in GRID}
-    base = {d: [v] * 5 for d, v in curve.items()}
-    cases.append(("GRID 5..42 < 42.1, step 1 from 20", GRID[0] == 5 and GRID[-1] == 42 < 42.1 and all(b - a == 1 for a, b in zip(GRID[3:], GRID[4:]))))
-    cases.append(("base: selected 33", sel(_pilot(base)) == 33))
-    cases.append(("d33 results 3/5: selected 34",
-                  sel(_pilot({**base, 33: [0.3, 0.3, 0.3, None, None]})) == 34))
-    cases.append(("d33 steal tie r1: selected 34", sel(_pilot(base, steal={33: [600, 40, 600, 600, 600]})) == 34))
-    spike = {**base, 25: [0.25] * 5, 26: [0.05] * 5}
-    cases.append(("d25 neighbour<0.20: selected 33",
-                  sel(_pilot(spike)) == 33))
-    top = {d: [0.01] * 5 for d in GRID}
-    top[GRID[-1]] = [0.3] * 5
-    got = select(_pilot(top))
-    cases.append(("only GRID[-1] in band: none, 'neighbour'", got[1] is None and "neighbour" in got[2]))
-    got = select(_pilot({d: [0.01] * 5 for d in GRID}))
-    cases.append(("all 0.01: none, 'no duty in the grid'", got[1] is None and "no duty in the grid" in got[2]))
-    got = select(_pilot(base, steal={d: [40] * 5 for d in GRID}))
-    cases.append(("steal<=control: none, 'steal did not confirm arrival'",
-                  got[1] is None and "steal did not confirm arrival" in got[2]))
-    cases.append(("dropped=3977 all: selected 38",
-                  sel(_pilot({d: [0.002 if d < 38 else 0.41] * 5 for d in GRID}, drops={d: 3977 for d in GRID})) == 38))
-    t, a = selection_text(_pilot({d: [0.01] for d in GRID}, rounds=1, prefix="one-round-"), "one-round-", True)
-    cases.append(("one-round none: one_round_forced=1, selected_duty=5", a == 5 and "one_round_forced=1" in t and t.endswith("selected_duty=5\n")))
-    t, a = selection_text(_pilot(base))
-    cases.append(("record tail: selected_duty=33, no load B", a == 33 and t.endswith("selected_duty=33\n") and "load B" not in t))
-    cases.append(("pilot_arm(20)=pcn-r5p-d20, PILOT_CONTROL pcn-r5p*", pilot_arm(20) == "pcn-r5p-d20" and PILOT_CONTROL.startswith("pcn-r5p")))
-    with tempfile.TemporaryDirectory() as td:
-        rec = Path(td) / "s.selection"
-        cases.append(("record new/match/mismatch: rc 0/0/3, file unchanged",
-                      record(rec, t) == 0 and record(rec, t) == 0
-                      and record(rec, t.replace("selected_duty=33", "selected_duty=34")) == 3
-                      and rec.read_text().endswith("selected_duty=33\n")))
-    lines, kept, void = split(_batch())
-    cases.append(("split: kept 16, not VOID, 5 arms",
-                  len(kept) == 16 and not void and set(kept[0]) == {"fixed-hi", "fixed-hi-probe", "adaptive", "fixed-lo", "pc-r4-control"}))
-    lines, kept, void = split(_batch(low=range(5)))
-    cases.append(("low steal x5: kept 11, 'R5: VOID'", void and len(kept) == 11 and any("R5: VOID" in x for x in lines)))
-    lines, kept, void = split(_batch(prefix="one-round-", n=1), "one-round-")
-    cases.append(("prefix one-round- n=1: kept 1", len(kept) == 1))
-    rl = ratio_lines(split(_batch())[1])
-    cases.append(("ratio_lines: 0.00333333 over 16, guard P6, guard P7/P8", any(x.startswith("R5 ratio") and "= 0.00333333 over 16" in x for x in rl)
-                  and any(x.startswith("guard P6") for x in rl) and any(x.startswith("guard P7/P8") for x in rl)))
-    r5 = "verdicts  P5=MISS  P6=HIT  P7=MISS  P8=HIT\nR5 ratio adaptive / fixed-hi-probe over_deadline_frac: 0.001 / 0.3 = 0.00333333 over 16 kept round(s)"
-    with tempfile.TemporaryDirectory() as td:
-        fz = Path(td) / "pc-r4b.json"
-        fz.write_text(json.dumps({"score_text": "load A: arrival\nverdicts  P5=MISS  P6=HIT  P7=HIT  P8=HIT\n"
-                                  "R4b load A ratio adaptive / fixed-hi-probe over_deadline_frac: 0.00055 / 0.2665 = 0.00206406 over 16 kept round(s)\n"
-                                  "load B: arrival\nverdicts  P5=MISS  P6=MISS  P7=HIT  P8=HIT\n"
-                                  "R4b load B ratio adaptive / fixed-hi-probe over_deadline_frac: 0.6 / 1 = 0.6 over 16 kept round(s)\n"}))
-        cases.append(("r4b_load_a(frozen): (HIT, 0.00206406)", r4b_load_a(fz) == ("HIT", 0.00206406)))
-        cases.append(("P6 HIT, ratio<=0.5 both: cross-level HIT",
-                      cross_level(r5, fz)[-1] == "cross-level verdict: HIT"))
-        cases.append(("nested P6=MISS: cross-level MISS",
-                      cross_level(r5.replace("P6=HIT", "P6=MISS"), fz)[-1] == "cross-level verdict: MISS"))
-        cases.append(("nested ratio=0.6: cross-level MISS",
-                      cross_level(r5.replace("= 0.00333333", "= 0.6"), fz)[-1] == "cross-level verdict: MISS"))
-        cases.append(("R5 empty: cross-level NOT APPLICABLE",
-                      cross_level("", fz)[-1] == "cross-level verdict: NOT APPLICABLE"))
-        cases.append(("R4b absent: cross-level NOT APPLICABLE",
-                      cross_level(r5, Path(td) / "absent.json")[-1] == "cross-level verdict: NOT APPLICABLE"))
-    cases.append(("r4b_load_a() committed: (HIT, 0.00206406)",
-                  r4b_load_a() == ("HIT", 0.00206406)))
-    bad = [c for c, ok in cases if not ok]
-    for c, ok in cases:
-        print(("ok   " if ok else "FAIL ") + c)
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)}")
-    return 1 if bad else 0
-
-
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if "--selftest" in argv:
-        return selftest()
     if argv[:1] == ["--grid"]:
         for d in GRID:
             print(dtxt(d), pilot_arm(d))

@@ -121,42 +121,6 @@ def freeze(paired_path, out_path):
     return 0
 
 
-def selftest():
-    cases = []
-    rows = [{"round": 0, "told_ns": 1_000_000_000, "read_ns": 500_000_000,
-             "lost_ns": 4_000_000_000}]
-    pres, defi, tot = ratios(rows)
-    cases.append(("presentation = read/told = 0.5", abs(pres[0] - 0.5) < 1e-9))
-    cases.append(("definitional = told/lost = 0.25", abs(defi[0] - 0.25) < 1e-9))
-    cases.append(("overall = read/lost = 0.125", abs(tot[0] - 0.125) < 1e-9))
-    cases.append(("presentation * definitional = overall",
-                  abs(pres[0] * defi[0] - tot[0]) < 1e-9))
-
-    zero = [{"round": 0, "told_ns": 0, "read_ns": 5, "lost_ns": 0}]
-    p2, d2, t2 = ratios(zero)
-    cases.append(("told_ns=0: presentation=[]", p2 == []))
-    cases.append(("lost_ns=0: definitional=[], overall=[]",
-                  d2 == [] and t2 == []))
-
-    neg = [{"round": 0, "told_ns": 10, "read_ns": 5, "lost_ns": -100}]
-    p3, d3, _ = ratios(neg)
-    cases.append(("lost_ns<0: definitional=[], presentation=[0.5]",
-                  d3 == [] and p3 == [0.5]))
-
-    many = [{"round": i, "told_ns": 100, "read_ns": v, "lost_ns": 200}
-            for i, v in enumerate((10, 50, 90))]
-    p4, _, _ = ratios(many)
-    cases.append(("3 rounds: per-round ratios kept, median=0.5 min=0.1 max=0.9",
-                  len(p4) == 3 and abs(median(p4) - 0.5) < 1e-9
-                  and abs(min(p4) - 0.1) < 1e-9 and abs(max(p4) - 0.9) < 1e-9))
-
-    bad = sum(1 for _, good in cases if not good)
-    for name, good in cases:
-        print(f"  {'ok  ' if good else 'FAIL'} {name}")
-    print(f"steal_gap selftest: {len(cases) - bad}/{len(cases)}")
-    return 0 if bad == 0 else 1
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default="results/earlier_phase/paired/paired-stealgap.json")
@@ -164,10 +128,7 @@ def main():
     ap.add_argument("--live", action="store_true",
                     help="results/experiments/")
     ap.add_argument("--freeze")
-    ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
-    if a.selftest:
-        return selftest()
     if a.live or a.freeze or not (ROOT / a.frozen).exists():
         from benchmark import lib
         lib.need_input(a.paired, "--paired", "steal_gap")

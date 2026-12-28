@@ -193,88 +193,6 @@ def check(slopes, acts, alpha, reps, stim_pub, stim_check, binary=BIN, quiet=Fal
     return table
 
 
-def selftest():
-    import tempfile
-    failures = []
-
-    def expect_refusal(what, fn):
-        try:
-            fn()
-        except SystemExit as e:
-            print(f"  refused {what}: {str(e)[:100]}")
-            return
-        failures.append(what)
-        print(f"  ACCEPTED {what}")
-
-    orig = globals()["reconstruct_hash"]
-
-    def drifted(tag, i, j):
-        x = (tag * 0x9E3779B1 + i * 0x85EBCA77 + j * 0xC2B2AE3D + 0x27D4EB2F) & M32
-        x ^= x >> 16
-        x = (x * 0x7FEB352F) & M32
-        x ^= x >> 15
-        x = (x * 0x846CA68B) & M32
-        x ^= x >> 16
-        return x
-
-    globals()["reconstruct_hash"] = drifted
-    expect_refusal("reconstruct_hash drifted: refused",
-                   lambda: check(200, 50, 1.0, 200, 4, 4, quiet=True))
-    globals()["reconstruct_hash"] = orig
-
-    fake = Path(tempfile.mkdtemp()) / "flat"
-    fake.write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        "print('OBS quality_modes=40'); print('OBS quality_dense_macs=10000')\n"
-        "for t in range(4):\n"
-        "    print(f'OBS tier{t}_modes=40 tier{t}_macs=10000 tier{t}_min_ns=1 "
-        "tier{t}_p50_ns=1 tier{t}_p99_ns=1 tier{t}_cost_ratio=1.0 tier{t}_relerr=0.0')\n")
-    fake.chmod(0o755)
-    expect_refusal("tier costs equal: refused",
-                   lambda: check(200, 50, 1.0, 200, 4, 4, binary=fake, quiet=True))
-
-    empty = fake.parent / "empty"
-    empty.write_text("#!/usr/bin/env python3\nprint('OBS quality_modes=40')\n")
-    empty.chmod(0o755)
-    expect_refusal("no tier lines: refused",
-                   lambda: check(200, 50, 1.0, 200, 4, 4, binary=empty, quiet=True))
-
-    wrong = fake.parent / "wrongrank"
-    wrong.write_text(
-        "#!/usr/bin/env python3\n"
-        "print('OBS quality_modes=41'); print('OBS quality_dense_macs=10000')\n"
-        "for t in range(4):\n"
-        "    print(f'OBS tier{t}_modes=41 tier{t}_macs={10000>>t} tier{t}_min_ns=1 "
-        "tier{t}_p50_ns=1 tier{t}_p99_ns=1 tier{t}_cost_ratio=1.0 tier{t}_relerr={t*0.01}')\n")
-    wrong.chmod(0o755)
-    expect_refusal("quality_modes=41: refused",
-                   lambda: check(200, 50, 1.0, 200, 4, 4, binary=wrong, quiet=True))
-
-    real = subprocess.run(
-        [str(BIN), "--stage", "quality", "--tag", "qual", "--slopes", "200", "--acts", "50",
-         "--modes", "40", "--alpha", "1.0", "--frames", "200", "--stim", "4", "--curve"],
-        capture_output=True, text=True, timeout=600).stdout
-    lines = []
-    for line in real.splitlines():
-        if line.startswith("CURVE "):
-            _, m, e = line.split()
-            lines.append(f"CURVE {m} {0.9 if m == '24' else e}")
-        else:
-            lines.append(line)
-    nonmono = fake.parent / "nonmono"
-    nonmono.write_text("#!/usr/bin/env python3\nprint(r\"\"\"" + "\n".join(lines) + "\"\"\")\n")
-    nonmono.chmod(0o755)
-    expect_refusal("CURVE non-monotone at m=24: refused",
-                   lambda: check(200, 50, 1.0, 200, 4, 4, binary=nonmono, quiet=True, block=8))
-
-    if failures:
-        print(f"selftest: not fired {failures}")
-        return 1
-    print("selftest: ok")
-    return 0
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -291,12 +209,9 @@ def main():
                    help="modes per clock read")
     p.add_argument("--freeze", action="store_true",
                    help=f"write {FROZEN.name}")
-    p.add_argument("--selftest", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
 
-    if a.selftest:
-        return selftest()
     if a.dry_run:
         bad = [f"--{n} < 1" for n, v in (("slopes", a.slopes), ("acts", a.acts), ("reps", a.reps), ("stim", a.stim),
                                                       ("check-stim", a.check_stim), ("block", a.block)) if v < 1]

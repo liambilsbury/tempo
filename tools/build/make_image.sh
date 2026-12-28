@@ -16,10 +16,8 @@ cc -O2 -g -std=gnu11 -static -Wall -Wextra -Wno-unused-parameter \
    -o "$OUT/bin/pipeline" src/pipeline/pipeline.c "$IMAGESTREAMIO/ImageStreamIO.c" \
    -lpthread -lrt -lm
 
-for prog in steal_probe gap_detector; do
-    cc -O2 -g -std=gnu11 -static -Wall -Wextra -Wno-unused-parameter \
-       -Isrc/guest -o "$OUT/bin/$prog" "src/guest/$prog.c"
-done
+cc -O2 -g -std=gnu11 -static -Wall -Wextra -Wno-unused-parameter \
+   -Isrc/guest -o "$OUT/bin/gap_detector" "src/guest/gap_detector.c"
 
 cc -O2 -g -std=gnu11 -static -Wall -Wextra -Wno-unused-parameter \
    -o "$OUT/bin/drain" "src/guest/drain.c"
@@ -36,7 +34,7 @@ cp "$busybox" "$OUT/bin/busybox"
 
 cp src/guest/init "$OUT/init"
 chmod +x "$OUT/init" "$OUT/bin/pipeline" "$OUT/bin/busybox" \
-         "$OUT/bin/steal_probe" "$OUT/bin/gap_detector" "$OUT/bin/drain"
+         "$OUT/bin/gap_detector" "$OUT/bin/drain"
 
 ( cd "$OUT" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9 ) \
     > "$ROOT/build/l2-initramfs.cpio.gz"

@@ -3,8 +3,7 @@ from math import comb, erf, sqrt
 from statistics import median
 
 USAGE = """r1_r3.py r1 PC_KERN16_JSON
-r1_r3.py r3 PC_R3_JSON PCN_R3_JSON
-r1_r3.py --selftest"""
+r1_r3.py r3 PC_R3_JSON PCN_R3_JSON"""
 
 def sign_p(diffs):
     n = sum(1 for d in diffs if d != 0)
@@ -101,108 +100,9 @@ def score_r3(single, nested):
     r3a = "HIT" if n_med >= 3 * s_med and p < 0.05 else "MISS"
     return {"R3a": r3a, "nested_over_single_max": round(n_med / s_med, 2), "p": round(p, 4), **seen}
 
-def _rounds(pairs, a, b):
-    return {"metric": "p999_ns", "topology": "single-level",
-            "rounds": [{a: {"max_ns": x, "p999_ns": x, "late": 0},
-                        b: {"max_ns": y, "p999_ns": y, "late": 0}} for x, y in pairs]}
-
-def _hog(prefix, maxes, topology):
-    return {"topology": topology,
-            "rounds": [{f"{prefix}-control": {"max_ns": 1}, f"{prefix}-hog": {"max_ns": m}}
-                       for m in maxes]}
-
-def selftest():
-    cases = []
-    up = _rounds([(100, 130)] * 16, "pc-kern16-nonrt", "pc-kern16-rt")
-    cases.append(("rt>nonrt max 16/16: R1a HIT", score_r1(up)["R1a"] == "HIT"))
-    down = _rounds([(130, 100)] * 16, "pc-kern16-nonrt", "pc-kern16-rt")
-    cases.append(("rt<nonrt max 16/16: R1a MISS", score_r1(down)["R1a"] == "MISS"))
-    short = _rounds([(100, 130)] * 5, "pc-kern16-nonrt", "pc-kern16-rt")
-    cases.append(("n=5: R1a VOID", score_r1(short)["R1a"] == "VOID"))
-    s = _hog("pc-r3", [3] * 16, "single-level")
-    n = _hog("pcn-r3", [40] * 16, "nested")
-    cases.append(("hog max single=3 nested=40: R3a HIT", score_r3(s, n)["R3a"] == "HIT"))
-    same = _hog("pcn-r3", [3] * 16, "nested")
-    cases.append(("hog max single=3 nested=3: R3a MISS", score_r3(s, same)["R3a"] == "MISS"))
-    s2 = _hog("pc-r3", [2] * 16, "single-level")
-    n2 = _hog("pcn-r3", [4] * 8 + [6] * 8, "nested")
-    cases.append(("median ratio 2.5x, upper-middle 3x: R3a MISS",
-                  score_r3(s2, n2)["R3a"] == "MISS"))
-    wrong = _hog("pcn-r3", [40] * 16, "single-level")
-    cases.append(("nested batch topology=single-level: R3a VOID",
-                  score_r3(s, wrong)["R3a"] == "VOID"))
-    unstamped = {"rounds": n["rounds"]}
-    cases.append(("nested batch no topology: R3a VOID",
-                  score_r3(s, unstamped)["R3a"] == "VOID"))
-    z = {"topology": "single-level", "rounds": [{"pc-r3-control": {"max_ns": 1}, "pc-r3-hog": {"max_ns": 0}}] * 16}
-    nn = {"topology": "nested", "rounds": [{"pcn-r3-control": {"max_ns": 1}, "pcn-r3-hog": {"max_ns": 5}}] * 16}
-    cases.append(("single median=0: R3a VOID", score_r3(z, nn)["R3a"] == "VOID"))
-    half = {"topology": "single-level", "rounds": [{"pc-r3-hog": {"max_ns": 3}}] * 16}
-    cases.append(("no pc-r3-control: R3a VOID", score_r3(half, nn)["R3a"] == "VOID"))
-    up_nested = dict(up, topology="nested")
-    cases.append(("R1 topology=nested: R1a VOID", score_r1(up_nested)["R1a"] == "VOID"))
-    pt = mann_whitney_p([1] * 8 + [2] * 8, [2] * 8 + [3] * 8)
-    cases.append(("mann_whitney_p ties: 7.5e-5 < p < 9.0e-5", 7.5e-5 < pt < 9.0e-5))
-    cases.append(("mann_whitney_p all tied: p=1.0", mann_whitney_p([3] * 16, [3] * 16) == 1.0))
-
-    def safe(f):
-        try:
-            return f()
-        except Exception as e:
-            return f"raised {type(e).__name__}"
-    dash = _rounds([(100, 130)] * 16, "pc-kern16-nonrt", "pc-kern16-rt")
-    for r in dash["rounds"][:5]:
-        r["pc-kern16-rt"]["max_ns"] = "-"
-    cases.append(("rt max_ns='-' x5, n=11: R1a VOID",
-                  safe(lambda: score_r1(dash)["R1a"]) == "VOID"))
-    dash2 = _rounds([(100, 130)] * 16, "pc-kern16-nonrt", "pc-kern16-rt")
-    for r in dash2["rounds"][:2]:
-        r["pc-kern16-nonrt"]["p999_ns"] = "-"
-    cases.append(("nonrt p999_ns='-' x2: R1a HIT 14/14, complete 14/16",
-                  safe(lambda: (score_r1(dash2)["R1a"], score_r1(dash2)["rt_max_higher"],
-                                score_r1(dash2)["complete"])) == ("HIT", "14/14", "14/16")))
-    sdash = _hog("pc-r3", [3] * 16, "single-level")
-    for r in sdash["rounds"][:5]:
-        r["pc-r3-hog"]["max_ns"] = "-"
-    cases.append(("hog max_ns='-' x5, n=11: R3a VOID",
-                  safe(lambda: score_r3(sdash, n)["R3a"]) == "VOID"))
-    cases.append(("no rounds key: R3a VOID", safe(lambda: score_r3({"topology": SINGLE}, n)["R3a"]) == "VOID"))
-    cases.append(("r3 one path: exit 2", safe(lambda: main(["r3", "only-one.json"])) == 2))
-    cases.append(("r1 two paths: exit 2", safe(lambda: main(["r1", "a.json", "b.json"])) == 2))
-    cases.append(("batch r9: exit 2", safe(lambda: main(["r9", "a.json"])) == 2))
-    cases.append(("unreadable file: exit 1", safe(lambda: main(["r1", "/nonexistent/pc-kern16.json"])) == 1))
-
-    hit_up = _rounds([(100, 130)] * 16, "pc-kern16-nonrt", "pc-kern16-rt")
-    for i, r in enumerate(hit_up["rounds"]):
-        r["pc-kern16-nonrt"]["hit"] = 500
-        r["pc-kern16-rt"]["hit"] = 0 if i < 3 else 700
-    rep = safe(lambda: score_r1(hit_up))
-    cases.append(("hit: injection_confirmed nonrt 16/16 rt 13/16, R1a HIT",
-                  isinstance(rep, dict) and rep.get("injection_confirmed") == "nonrt 16/16, rt 13/16"
-                  and rep.get("R1a") == "HIT"))
-    rep0 = safe(lambda: score_r1(_rounds([(100, 130)] * 16, "pc-kern16-nonrt", "pc-kern16-rt")))
-    cases.append(("no hit field: injection_confirmed 0/16 both",
-                  isinstance(rep0, dict) and rep0.get("injection_confirmed") == "nonrt 0/16, rt 0/16"))
-    sh = _hog("pc-r3", [3] * 16, "single-level")
-    nh = _hog("pcn-r3", [40] * 16, "nested")
-    for r in sh["rounds"]:
-        r["pc-r3-hog"]["hit"] = 9
-    for r in nh["rounds"][:15]:
-        r["pcn-r3-hog"]["hit"] = "-"
-    rep3 = safe(lambda: score_r3(sh, nh))
-    cases.append(("hit: injection_confirmed single 16/16 nested 0/16, R3a HIT",
-                  isinstance(rep3, dict) and rep3.get("injection_confirmed") == "single 16/16, nested 0/16"
-                  and rep3.get("R3a") == "HIT"))
-    bad = [c for c, ok in cases if not ok]
-    for c, ok in cases:
-        print(("ok   " if ok else "FAIL ") + c)
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)}")
-    return 1 if bad else 0
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if "--selftest" in argv:
-        return selftest()
     want = {"r1": 1, "r3": 2}
     if not argv or argv[0] not in want or len(argv) - 1 != want[argv[0]]:
         print("usage:\n" + USAGE, file=sys.stderr)

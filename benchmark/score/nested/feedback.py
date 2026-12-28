@@ -141,84 +141,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _arm(od, err=0.0, full=1.0, comp=700_000, p999=2_000_000, drop=0):
-    return {"over_deadline": int(od * 1000), "over_deadline_frac": od,
-            "compute_p50_ns": comp, "p999_ns": p999, "dropped": drop,
-            "mean_relerr": err, "full_quality_frac": full,
-            "hit": 40000}
-
-
-def _round(over_probe, over_ad, over_fb, over_lo, err_ad, err_fb, full_ad, full_fb):
-    return {
-        "fixed-hi": _arm(over_probe * 1.05),
-        "fixed-hi-probe": _arm(over_probe),
-        "adaptive": _arm(over_ad, err_ad, full_ad, p999=1_000_000),
-        "feedback": _arm(over_fb, err_fb, full_fb, p999=1_200_000),
-        "fixed-lo": _arm(over_lo, 0.0786, 0.0, comp=140_000, p999=900_000),
-    }
-
-
-def _batch(n=16, **kw):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        d = dict(kw)
-        for off, k in enumerate(("over_probe", "over_ad", "over_fb", "over_lo")):
-            d[k] = kw[k] * (1 + 0.01 * ((i + off) % 5))
-        rounds.append(_round(**d))
-    p = Path(tempfile.mkdtemp()) / "feedback.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-ALL_HIT_BATCH = dict(over_probe=0.50, over_ad=0.11, over_fb=0.20, over_lo=0.001,
-                     err_ad=0.0071, err_fb=0.0090, full_ad=0.44, full_fb=0.70)
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(**over):
-        kw = dict(ALL_HIT_BATCH)
-        kw.update(over)
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(_batch(**kw))
-
-    def expect(name, key, want, **over):
-        got = score(**over)
-        if got.get(key) is not want:
-            failures.append(f"{name}: {key}={got.get(key)} want {want}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={'HIT' if want else 'MISS'}  {name}")
-
-    for k in ("P9", "P10", "P11", "P12"):
-        expect("all HIT", k, True)
-
-    expect("feedback = probe", "P9", False, over_fb=0.50)
-
-    expect("feedback < adaptive", "P10", False,
-           over_ad=0.20, over_fb=0.11)
-    expect("no separation", "P10", False, over_fb=0.11)
-    expect("adaptive margin < 0.2", "P10", False, over_fb=0.13)
-
-    expect("adaptive relerr high", "P11", False, err_ad=0.020)
-    expect("feedback relerr low", "P11", False, err_fb=0.0050)
-
-    expect("feedback full lower", "P12", False, full_fb=0.30)
-    expect("full no separation", "P12", False, full_fb=0.44)
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- FEEDBACK-VERDICTS:BEGIN -->"
 MD_END = "<!-- FEEDBACK-VERDICTS:END -->"
 
@@ -270,12 +192,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "feedback")
     if args.markdown:

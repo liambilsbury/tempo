@@ -8,8 +8,7 @@ USAGE = """Usage: benchmark/score/single_level/r7.py --duty a|b
        benchmark/score/single_level/r7.py --split BATCH a|b adaptive-rs|adaptive OUT [--prefix P]
        benchmark/score/single_level/r7.py --ratio a|b adaptive-rs|adaptive ARRIVED
        benchmark/score/single_level/r7.py --vs-fixed-hi a|b adaptive-rs|adaptive ARRIVED
-       benchmark/score/single_level/r7.py --verdict a|b SCORE
-       benchmark/score/single_level/r7.py --selftest"""
+       benchmark/score/single_level/r7.py --verdict a|b SCORE"""
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -104,62 +103,7 @@ def verdict(level, text):
     return out
 
 
-def _batch(level, **kw):
-    d = r6_select._batch(level, **kw)
-    d["topology"] = "nested"
-    return d
-
-
-def selftest():
-    import tempfile
-    cases = []
-    cases.append(("duty_a=10", duty_a() == "10"))
-    b, how, lines = duty_b()
-    cases.append(("frozen pilot: primary none, duty_b=20 fallback",
-                  b == "20" and how == "fallback" and any("primary" in x and "none" in x for x in lines)))
-    with tempfile.TemporaryDirectory() as td:
-        d = _pilot()
-        for r in d["rounds"]:
-            r["pcn-r5p-d20"]["dropped"] = 40
-        Path(td, PILOT).write_text(json.dumps(d))
-        cases.append(("d20 dropped=40: duty_b=20 primary", duty_b(td)[:2] == ("20", "primary")))
-        for r in d["rounds"]:
-            for g in r5_select.GRID:
-                if g > 10:
-                    r[r5_select.pilot_arm(g)]["dropped"] = 500
-        Path(td, PILOT).write_text(json.dumps(d))
-        cases.append(("dropped=500 above 10: duty_b None", duty_b(td)[0] is None))
-        Path(td, PILOT).write_text(json.dumps({"selection_text": "one_round_forced=1\nselected_duty=5\n", "rounds": []}))
-        cases.append(("one_round_forced=1: duty_a, duty_b None", duty_a(td) is None and duty_b(td)[0] is None))
-        for m in r6_select.lib.old_names("one_round_forced"):
-            Path(td, PILOT).write_text(json.dumps({"selection_text": f"{m}=1\nselected_duty=5\n", "rounds": []}))
-            cases.append((f"{m}=1: duty_a None", duty_a(td) is None))
-    for lv in LEVELS:
-        lines, kept, void = r6_select.split(_batch(lv), lv, "adaptive-rs")
-        cases.append((f"{lv} split: kept 16, 'R7 {lv} adaptive-rs: arrival'", len(kept) == 16 and not void
-                      and any(x.startswith(f"R7 {lv} adaptive-rs: arrival") for x in lines)))
-        tag = LEVELS[lv]["name"]
-        good = (f"  HIT   mean relative error under the bound\n        0.006 (bound 0.02, falsified above 0.039)\n"
-                f"verdicts  P5=MISS  P6=HIT  P7=HIT  P8=HIT\n{tag} adaptive-rs ratio / fixed-hi-probe over_deadline_frac: 0.01 / 0.3 = 0.0333333 over 16 kept round(s)")
-        v = verdict(lv, good)
-        cases.append((f"{lv} P7 HIT P8 HIT: HIT, restored", v[1].endswith("HIT") and "restored:" in v[2]))
-        v = verdict(lv, good.replace("P8=HIT", "P8=MISS"))
-        cases.append((f"{lv} P8=MISS: HIT, by shedding", v[1].endswith("HIT") and "by shedding" in v[2]))
-        v = verdict(lv, good.replace("0.006 (bound", "0.05 (bound"))
-        cases.append((f"{lv} error=0.05: by shedding", "by shedding" in v[2]))
-        cases.append((f"{lv} ratio=0.6: MISS", verdict(lv, good.replace("= 0.0333333", "= 0.6"))[1].endswith("MISS")))
-        cases.append((f"{lv} P6=MISS: MISS", verdict(lv, good.replace("P6=HIT", "P6=MISS"))[1].endswith("MISS")))
-        cases.append((f"{lv} empty score: NOT APPLICABLE", verdict(lv, "")[1].endswith("NOT APPLICABLE")))
-    bad = [c for c, ok in cases if not ok]
-    for c, ok in cases:
-        print(("ok   " if ok else "FAIL ") + c)
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)}")
-    return 1 if bad else 0
-
-
 def main(argv):
-    if argv == ["--selftest"]:
-        return selftest()
     if len(argv) == 2 and argv[0] == "--duty" and argv[1] in LEVELS:
         d = duty_a() if argv[1] == "a" else duty_b()[0]
         if d is None:

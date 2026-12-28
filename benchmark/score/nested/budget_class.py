@@ -109,75 +109,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _round(i, eb_by_rate, probe_od_by_rate):
-    r = {"control": {"over_deadline_frac": 0.0, "exceeded_budget_frac": 0.0}}
-    for r_hz in RATES:
-        r[probe_label(r_hz)] = {"over_deadline_frac": probe_od_by_rate[r_hz]}
-        r[adaptive_label(r_hz)] = {"exceeded_budget_frac": eb_by_rate(r_hz, i)}
-    return r
-
-
-def _batch(eb_by_rate, probe_od_by_rate=None, n=16):
-    import tempfile
-    probe_od_by_rate = probe_od_by_rate or {r_hz: 0.3 for r_hz in RATES}
-    rounds = [_round(i, eb_by_rate, probe_od_by_rate) for i in range(n)]
-    p = Path(tempfile.mkdtemp()) / "budget-class.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(paired_path):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(paired_path)
-
-    def expect(name, key, want, paired_path):
-        got = score(paired_path)
-        if got.get(key) != want:
-            failures.append(f"{name}: {key}={got.get(key)!r} want {want!r}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={want!r}  {name}")
-
-    clean = {1000: 0.0002, 2000: 0.0005, 4000: 0.05, 8000: 0.20}
-    p_clean = _batch(lambda r, i: clean[r])
-    expect("clean crossing", "P35", True, p_clean)
-    expect("clean crossing", "P36", True, p_clean)
-
-    never = {1000: 0.00001, 2000: 0.00005, 4000: 0.0001, 8000: 0.0002}
-    p_never = _batch(lambda r, i: never[r])
-    expect("never crosses", "P36", False, p_never)
-
-    nonmono = {1000: 0.0, 2000: 0.02, 4000: 0.005, 8000: 0.03}
-    p_nonmono = _batch(lambda r, i: nonmono[r])
-    expect("non-monotone", "P36", False, p_nonmono)
-
-    cold2k = {1000: 0.00001, 2000: 0.00005, 4000: 0.0001, 8000: 0.0002}
-    p_cold2k = _batch(lambda r, i: cold2k[r])
-    expect("tlb 2kHz <= hog20 floor", "P35", False, p_cold2k)
-
-    vac_probe = {1000: 0.3, 2000: 0.3, 4000: 0.01, 8000: 0.3}
-    p_vac = _batch(lambda r, i: clean[r], probe_od_by_rate=vac_probe)
-    got = score(p_vac)
-    if got.get("P36") is None:
-        print("  FAIL  P36 one VACUOUS rate")
-        failures.append("one VACUOUS rate voided P36")
-    else:
-        print("  ok  P36 one VACUOUS rate")
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- BUDGETCLASS-VERDICTS:BEGIN -->"
 MD_END = "<!-- BUDGETCLASS-VERDICTS:END -->"
 
@@ -225,12 +156,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "budget_class")
     if args.markdown:

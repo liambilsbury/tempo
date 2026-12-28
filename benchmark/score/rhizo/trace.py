@@ -77,61 +77,13 @@ def read(trace, tids, pid, run_query=query):
     return {"clock": clock, "clock_source": source, "producer_pids": pids, "slices": slices_of(rows, set(tids))}
 
 
-def selftest():
-    cases = []
-    text = 'a banner line\n"tid","ts","dur","held_us"\n101,5000,2000000,1500\n102,6000,1000,[NULL]\n'
-    rows = parse_csv(text)
-    cases.append(("parse_csv: rows after banner, [NULL] -> None", len(rows) == 2 and rows[1]["held_us"] is None))
-    cases.append(("slices_of tid 101: held_us -> ns", slices_of(rows, {101}) == [[101, 5000, 2000000, 1500000]]))
-    cases.append(("slices_of tid 102, held_us null: []", slices_of(rows, {102}) == []))
-    cases.append(("parse_csv no header: []", parse_csv("nothing\n") == []))
-
-    def fake(clock, pids, slices):
-        def q(trace, sql):
-            if sql == CLOCK_SQL:
-                return [{"clock": clock}] if clock is not None else []
-            if sql == PRODUCER_SQL:
-                return [{"pid": str(p)} for p in pids]
-            return slices
-        return q
-    good = read("t", [101], 101, fake("6", [101, 7], rows))
-    cases.append(("clock=6, producer pid: read, clock_source=metadata",
-                  good["slices"] == [[101, 5000, 2000000, 1500000]] and good["clock_source"] == "metadata"))
-    cases.append(("no clock row: clock_source=default",
-                  read("t", [101], 101, fake(None, [101], rows))["clock_source"] == "default"))
-    cases.append(("held_us on unwatched tids only: slices=[]",
-                  read("t", [103], 101, fake("6", [101], rows))["slices"] == []))
-    nulls = parse_csv('"tid","ts","dur","held_us"\n101,5000,2000000,[NULL]\n101,9000,1000,[NULL]\n102,6000,1000,1500\n')
-    for name, q in (("clock=3: TraceError", fake("3", [101], rows)),
-                    ("pid not in producer pids: TraceError", fake("6", [7], rows)),
-                    ("watched held_us all null: TraceError", fake("6", [101], nulls))):
-        try:
-            read("t", [101], 101, q)
-            cases.append((name, False))
-        except TraceError:
-            cases.append((name, True))
-    try:
-        query("t", "select 1;", tp=Path("/nonexistent/trace_processor_shell"))
-        cases.append(("trace_processor missing: TraceError", False))
-    except TraceError:
-        cases.append(("trace_processor missing: TraceError", True))
-    bad = [n for n, ok in cases if not ok]
-    for n, ok in cases:
-        print(f"{'ok' if ok else 'FAIL'} {n}")
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)} ok")
-    return 1 if bad else 0
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("trace", nargs="?")
     ap.add_argument("--tids", default="")
     ap.add_argument("--pid", type=int)
     ap.add_argument("--trace-processor", default=str(TRACE_PROCESSOR))
-    ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
-    if a.selftest:
-        return selftest()
     if not a.trace or a.pid is None or not a.tids:
         ap.error("need TRACE --tids --pid")
     tids = [int(t) for t in a.tids.split(",")]

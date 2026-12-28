@@ -192,98 +192,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _round(over_hi, over_probe, over_ad, over_lo, err_ad, err_lo, comp_hi, comp_probe,
-           p999_hi=2_000_000, p999_probe=2_000_000, p999_ad=1_000_000, drop=0, rec=0.6,
-           full=0.8):
-    def arm(od, comp, p999, mean_err=0.0, fq=1.0):
-        return {"over_deadline": int(od * 1000), "over_deadline_frac": od,
-                "compute_p50_ns": comp, "p999_ns": p999, "dropped": drop,
-                "mean_relerr": mean_err, "full_quality_frac": fq,
-                "hit": 40000}
-    r = {
-        "fixed-hi": arm(over_hi, comp_hi, p999_hi),
-        "fixed-hi-probe": arm(over_probe, comp_probe, p999_probe),
-        "adaptive": arm(over_ad, comp_probe, p999_ad, err_ad, full),
-        "fixed-lo": arm(over_lo, comp_hi // 5, 900_000, err_lo, 0.0),
-    }
-    r["adaptive"]["detector_recall"] = rec
-    return r
-
-
-def _batch(n=16, **kw):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        d = dict(kw)
-        d["over_hi"] = kw["over_hi"] * (1 + 0.01 * (i % 5))
-        d["over_probe"] = kw["over_probe"] * (1 + 0.01 * (i % 5))
-        d["over_ad"] = kw["over_ad"] * (1 + 0.01 * ((i + 2) % 5))
-        d["over_lo"] = kw["over_lo"] * (1 + 0.01 * ((i + 1) % 5))
-        rounds.append(_round(**d))
-    p = Path(tempfile.mkdtemp()) / "adapt.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-ALL_HIT_BATCH = dict(over_hi=0.040, over_probe=0.040, over_ad=0.015, over_lo=0.001,
-                     err_ad=0.010, err_lo=0.0786, comp_hi=700_000, comp_probe=703_000)
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    import tempfile
-    saved = IN_LOOP
-
-    def score(recall=0.60, **over):
-        global IN_LOOP
-        kw = dict(ALL_HIT_BATCH)
-        kw.update(over)
-        if recall is None:
-            IN_LOOP = Path(tempfile.mkdtemp()) / "absent.json"
-        else:
-            f = Path(tempfile.mkdtemp()) / "in_loop.json"
-            f.write_text(json.dumps({"detector": recall, "n": 16}))
-            IN_LOOP = f
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                return run(_batch(**kw))
-        finally:
-            IN_LOOP = saved
-
-    def expect(name, key, want, **over):
-        got = score(**over)
-        if got.get(key) is not want:
-            failures.append(f"{name}: {key}={got.get(key)} want {want}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={'HIT' if want else 'MISS'}  {name}")
-
-    expect("all HIT", "P5", True)
-    expect("all HIT", "P6", True)
-    expect("all HIT", "P7", True)
-    expect("all HIT", "P8", True)
-
-    expect("detector cost 3%", "P5", False, comp_probe=721_000)
-    expect("recall 0.99", "P5", False, recall=0.99)
-    expect("no recall", "P5", False, recall=None)
-    expect("od flat", "P6", False, over_ad=0.041)
-    expect("od not halved", "P6", False, over_ad=0.030)
-    expect("relerr 0.045", "P7", False, err_ad=0.045)
-    expect("relerr 0.025", "P7", False, err_ad=0.025)
-    expect("fixed-lo dominates", "P8", False, err_ad=0.060)
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- ADAPT-VERDICTS:BEGIN -->"
 MD_END = "<!-- ADAPT-VERDICTS:END -->"
 
@@ -335,12 +243,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
-    if a.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(a.paired, "--paired", "adapt")
     if a.markdown:

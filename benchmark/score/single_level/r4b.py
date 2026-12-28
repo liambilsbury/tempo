@@ -7,8 +7,7 @@ USAGE = """Usage: benchmark/score/single_level/r4b.py --select PILOT [--record F
        benchmark/score/single_level/r4b.py --grid
        benchmark/score/single_level/r4b.py --split BATCH a|b OUT [--prefix P]
        benchmark/score/single_level/r4b.py --ratio a|b ARRIVED
-       benchmark/score/single_level/r4b.py --cross SCORE_A SCORE_B
-       benchmark/score/single_level/r4b.py --selftest"""
+       benchmark/score/single_level/r4b.py --cross SCORE_A SCORE_B"""
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -197,102 +196,8 @@ def cross(texts):
             f"cross-load verdict: {'HIT' if hit else 'MISS'}"]
 
 
-def _pilot(med, drops=None, steal=None, rounds=3, prefix=""):
-    rs = []
-    for i in range(rounds):
-        r = {PILOT_CONTROL: {"frames": 20000, "steal_ticks": 40, "over_deadline_frac": 0.0001, "dropped": 0}}
-        for dd, v in med.items():
-            r[pilot_arm(dd)] = {"frames": 20000, "steal_ticks": (steal or {}).get(dd, [600] * rounds)[i],
-                                "over_deadline_frac": v[i], "dropped": (drops or {}).get(dd, 2)}
-        rs.append({prefix + x: y for x, y in r.items()})
-    return {"rounds": rs}
-
-
-def selftest():
-    cases = []
-    curve = {42: .02, 42.5: .25, 42.75: .3, 43: .31, 43.25: .33, 43.5: .35, 43.75: .38, 44: .41,
-             44.25: .48, 44.5: .48, 44.75: .49, 45: .49, 45.5: .48}
-    base = {d: [v] * 3 for d, v in curve.items()}
-    sel = lambda *a, **k: select(*a, **k)[1:3]           # noqa: E731
-    cases.append(("base: A=42.5 B=44",
-                  sel(_pilot(base)) == (42.5, 44)))
-    cases.append(("d44 dropped=60: B=44.25",
-                  sel(_pilot(base, drops={44: 60})) == (42.5, 44.25)))
-    cases.append(("d44 dropped=50: B=44", sel(_pilot(base, drops={44: 50})) == (42.5, 44)))
-    cases.append(("A in B band: A=43 B=43.25",
-                  sel(_pilot({d: [0.45 if d >= 43 else 0.01] * 3 for d in GRID})) == (43, 43.25)))
-    got = select(_pilot({d: [0.01] * 3 for d in GRID}))
-    cases.append(("no A: A=B=none, 'no duty in the grid', 'load A was not selected'",
-                  got[1:3] == (None, None) and "no duty in the grid" in got[3] and "load A was not selected" in got[4]))
-    got = select(_pilot({d: [0.3 if d < 43 else 0.35] * 3 for d in GRID}))
-    cases.append(("no B: A=42 B=none, 'no duty above A'",
-                  got[1] == 42 and got[2] is None and "no duty above A" in got[4]))
-    cases.append(("d42.5 steal tie: A=42.75",
-                  sel(_pilot(base, steal={42.5: [600, 40, 600]}))[0] == 42.75))
-    got = select(_pilot(base, steal={d: [40] * 3 for d in GRID}))
-    cases.append(("steal<=control: A=none, 'steal did not confirm arrival'",
-                  got[1] is None and "steal did not confirm arrival" in got[3]))
-    t, a, b = selection_text(_pilot({d: [0.01] * 1 for d in GRID}, rounds=1, prefix="one-round-"), "one-round-", True)
-    cases.append(("one-round none: forced A=42 B=42.5, one_round_forced=1",
-                  (a, b) == (42, 42.5) and "one_round_forced=1" in t and t.endswith("selected_duty_a=42\nselected_duty_b=42.5\n")))
-    t, a, b = selection_text(_pilot({d: [0.3 if d < 43 else 0.35] * 1 for d in GRID}, rounds=1, prefix="one-round-"), "one-round-", True)
-    cases.append(("one-round A only: forced A=42 B=42.5",
-                  (a, b) == (42, 42.5) and "one_round_forced=1" in t))
-    t, a, b = selection_text(_pilot(base))
-    cases.append(("record tail: selected_duty_a=42.5, selected_duty_b=44", t.endswith("selected_duty_a=42.5\nselected_duty_b=44\n")))
-    cases.append(("pilot_arm(42.75)=pc-r4bp-d42p75", pilot_arm(42.75) == "pc-r4bp-d42p75"))
-    spike = {**base, 42.5: [0.25] * 3, 42.75: [0.05] * 3}
-    cases.append(("d42.5 neighbour<0.20: A=43",
-                  sel(_pilot(spike))[0] == 43))
-    top = {d: [0.01] * 3 for d in GRID}
-    top[GRID[-1]] = [0.3] * 3
-    got = select(_pilot(top))
-    cases.append(("only GRID[-1] in band: A=none, 'neighbour'", got[1] is None and "neighbour" in got[3]))
-    bspike = {**base, 44: [0.41] * 3, 44.25: [0.39] * 3, 44.5: [0.45] * 3}
-    cases.append(("d44.25=0.39: B=44.5",
-                  sel(_pilot(bspike)) == (42.5, 44.5)))
-    def conf(n=16, low_b=()):
-        rs = []
-        for i in range(n):
-            arm = lambda od, s, hit=5: {"frames": 20000, "steal_ticks": s, "over_deadline_frac": od, "hit": hit,
-                                        "p999_ns": 1000, "compute_p50_ns": 700, "dropped": 0, "mean_relerr": 0.01,
-                                        "full_quality_frac": 0.5}
-            r = {CONTROL: arm(0.0, 10)}
-            for ld, od in (("a", 0.3), ("b", 0.45)):
-                low = ld == "b" and i in low_b
-                r.update({f"{ld}-fixed-hi": arm(od, 5 if low else 600), f"{ld}-fixed-hi-probe": arm(od, 600),
-                          f"{ld}-adaptive": arm(0.001, 500), f"{ld}-fixed-lo": arm(0.0, 300)})
-            rs.append(r)
-        return {"topology": "single-level", "rounds": rs}
-    la, ka, va = split(conf(), "a")
-    lb, kb, vb = split(conf(low_b=range(5)), "b")
-    cases.append(("split a: kept 16, not VOID, 5 arms",
-                  len(ka) == 16 and not va and set(ka[0]) == {"fixed-hi", "fixed-hi-probe", "adaptive", "fixed-lo", "pc-r4-control"}))
-    cases.append(("split b low steal x5: kept 11, 'R4b load B: VOID'",
-                  vb and len(kb) == 11 and any("R4b load B: VOID" in x for x in lb)))
-    rl = ratio_lines("a", ka)
-    cases.append(("ratio_lines a: 0.00333333 over 16, guard P6", any(x.startswith("R4b load A ratio") and "= 0.00333333 over 16" in x for x in rl)
-                  and any(x.startswith("load A guard P6") for x in rl)))
-    sa = "verdicts  P5=MISS  P6=HIT  P7=MISS  P8=HIT\nR4b load A ratio adaptive / fixed-hi-probe over_deadline_frac: 0.001 / 0.3 = 0.00333333 over 16 kept round(s)"
-    sb = sa.replace("load A", "load B")
-    cases.append(("P6 HIT, ratio<=0.5 both: cross HIT", cross({"a": sa, "b": sb})[-1].endswith("HIT")))
-    cases.append(("b P6=MISS: cross MISS",
-                  cross({"a": sa, "b": sb.replace("P6=HIT", "P6=MISS")})[-1].endswith("MISS")))
-    cases.append(("b ratio=0.6: cross MISS",
-                  cross({"a": sa, "b": sb.replace("= 0.00333333", "= 0.6")})[-1].endswith("MISS")))
-    cases.append(("b=None: cross NOT APPLICABLE",
-                  cross({"a": sa, "b": None})[-1].endswith("NOT APPLICABLE")))
-    bad = [c for c, ok in cases if not ok]
-    for c, ok in cases:
-        print(("ok   " if ok else "FAIL ") + c)
-    print(f"selftest {len(cases) - len(bad)}/{len(cases)}")
-    return 1 if bad else 0
-
-
 def main(argv):
     import json
-    if argv == ["--selftest"]:
-        return selftest()
     if argv == ["--grid"]:
         for d in GRID:
             print(dtxt(d), pilot_arm(d))

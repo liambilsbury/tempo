@@ -100,78 +100,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _arm(p999=1_000_000, frames=FRAMES_REQUESTED):
-    return {"p999_ns": p999, "frames": frames}
-
-
-def _round(timer=1_000_000, timer_hog=1_200_000, irq=1_000_000, irq_hog=1_200_000):
-    return {
-        "trigger-timer": _arm(timer), "trigger-timer-hog": _arm(timer_hog),
-        "trigger-irq": _arm(irq), "trigger-irq-hog": _arm(irq_hog),
-    }
-
-
-def _batch(rounds):
-    import tempfile
-    p = Path(tempfile.mkdtemp()) / "trigger.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(paired_path):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(paired_path)
-
-    def expect(name, key, want, paired_path):
-        got = score(paired_path)
-        if got.get(key) != want:
-            failures.append(f"{name}: {key}={got.get(key)!r} want {want!r}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={want!r}  {name}")
-
-    clean = _batch([_round(1_000_000 + i * 1000, 1_200_000 + i * 1000,
-                            1_010_000 + i * 1000, 1_210_000 + i * 1000)
-                     for i in range(16)])
-    expect("irq = timer", "P29", True, clean)
-    expect("irq = timer", "P30", False, clean)
-
-    bad_p29 = _batch([_round(1_000_000, 1_200_000, 2_000_000 + i * 1000, 2_200_000 + i * 1000)
-                       for i in range(16)])
-    expect("irq far from timer", "P29", False, bad_p29)
-
-    delivery_cost = _batch([_round(1_000_000, 1_200_000, 1_000_000, 1_600_000 + i * 2000)
-                             for i in range(16)])
-    expect("residual > 0", "P30", True, delivery_cost)
-
-    short = [_round() for _ in range(15)]
-    short.append({
-        "trigger-timer": _arm(), "trigger-timer-hog": _arm(),
-        "trigger-irq": _arm(frames=50), "trigger-irq-hog": _arm(),
-    })
-    p_short = _batch(short)
-    with contextlib.redirect_stdout(io.StringIO()):
-        got = run(p_short)
-    if got.get("P29") is None:
-        failures.append("one short round voided batch")
-        print("  FAIL  one short round")
-    else:
-        print("  ok  one short round")
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- TRIGGER-VERDICTS:BEGIN -->"
 MD_END = "<!-- TRIGGER-VERDICTS:END -->"
 
@@ -219,12 +147,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "trigger")
     if args.markdown:

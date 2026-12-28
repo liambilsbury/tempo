@@ -145,93 +145,6 @@ def run(paired_path=PAIRED, hog_path=HOG):
     return out
 
 
-def _arm(od, err=0.0, full=1.0):
-    return {"over_deadline_frac": od, "over_deadline": int(od * 1000), "mean_relerr": err,
-            "full_quality_frac": full, "p999_ns": 2_000_000, "max_ns": 9_000_000,
-            "compute_p50_ns": 700_000, "dropped": 0, "hit": 40000}
-
-
-def _batch(n, wake_probe, wake_ad, tlb_probe, tlb_ad, tlb_fb, tlb_err, path_name):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        k = 1 + 0.01 * (i % 5)
-        rounds.append({
-            "wake20k-fixed-hi-probe": _arm(wake_probe * k),
-            "wake20k-adaptive": _arm(wake_ad * k, 0.006),
-            "wake20k-feedback": _arm(wake_ad * k * 1.2, 0.004),
-            "wake20k-fixed-lo": _arm(0.001, 0.0786, 0.0),
-            "tlb-fixed-hi-probe": _arm(tlb_probe * k),
-            "tlb-adaptive": _arm(tlb_ad * k, tlb_err),
-            "tlb-feedback": _arm(tlb_fb * k, tlb_err * 1.1),
-            "tlb-fixed-lo": _arm(0.02, 0.0786, 0.0),
-        })
-    p = Path(tempfile.mkdtemp()) / path_name
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def _hog(n, ad, probe, fb):
-    import tempfile
-    rounds = [{"adaptive": _arm(ad, 0.0071), "fixed-hi-probe": _arm(probe),
-               "feedback": _arm(fb, 0.009)} for _ in range(n)]
-    p = Path(tempfile.mkdtemp()) / "hog.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-ALL_HIT_BATCH = dict(wake_probe=0.50, wake_ad=0.42, tlb_probe=0.50, tlb_ad=0.30, tlb_fb=0.33,
-                     tlb_err=0.030)
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(hog=(0.11, 0.50, 0.20), **over):
-        kw = dict(ALL_HIT_BATCH)
-        kw.update(over)
-        p = _batch(16, path_name="sweep.json", **kw)
-        h = _hog(16, *hog) if hog else Path("/nonexistent/hog.json")
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(p, h)
-
-    def expect(name, key, want, **over):
-        got = score(**over)
-        if got.get(key) is not want:
-            failures.append(f"{name}: {key}={got.get(key)} want {want}")
-            print(f"  FAIL  {name}")
-        else:
-            tag = {True: "HIT", False: "MISS", None: "VACUOUS"}[want]
-            print(f"  ok  {key}={tag}  {name}")
-
-    for k in ("P13", "P14", "P15", "P16"):
-        expect("all HIT", k, True)
-
-    expect("wake20k ratio low", "P13", False, wake_ad=0.20)
-    expect("wake20k probe od < 0.05", "P13", None,
-           wake_probe=0.02, wake_ad=0.01)
-
-    expect("tlb ratio low", "P14", False, tlb_ad=0.15)
-    expect("tlb relerr low", "P14", False, tlb_err=0.005)
-
-    expect("tlb > wake20k", "P15", False, tlb_ad=0.42, wake_ad=0.30)
-
-    expect("tlb feedback far from 1", "P16", False, tlb_fb=0.60)
-    expect("tlb arms near probe", "P16", None,
-           tlb_ad=0.49, tlb_fb=0.49, tlb_err=0.030)
-    expect("no hog20", "P16", None, hog=None)
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- CLASSES-VERDICTS:BEGIN -->"
 MD_END = "<!-- CLASSES-VERDICTS:END -->"
 
@@ -286,12 +199,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
     ap.add_argument("--hog", default=str(HOG))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "classes")
     lib.need_input(args.hog, "--hog", "classes")

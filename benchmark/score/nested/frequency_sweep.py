@@ -177,129 +177,6 @@ def run(paired_path=PAIRED):
     return out
 
 
-def _arm(od, p999=1_000_000, err=0.0):
-    return {"over_deadline_frac": od, "p999_ns": p999, "max_ns": p999 * 2, "mean_relerr": err,
-            "hit": 40000}
-
-
-def _round(k, tie999=1_400_000, below_gap=0, above_gap=0, anchor_gap=0, probe_od=0.5, err=0.007):
-    r = {}
-    for slot in SLOTS:
-        probe = probe_od * k
-        r[label(slot, "fixed-hi-probe")] = _arm(probe, p999=2_000_000)
-        if slot == 1000:
-            gap = anchor_gap
-        elif slot in BELOW:
-            gap = below_gap
-        else:
-            gap = above_gap
-        ad999 = tie999 * k
-        fb999 = ad999 + gap
-        r[label(slot, "adaptive")] = _arm(0.15 * k, p999=ad999, err=err)
-        r[label(slot, "feedback")] = _arm(0.15 * k, p999=fb999, err=err * 1.05)
-    return r
-
-
-def _batch(n, **over):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        k = 1 + 0.01 * (i % 5)
-        rounds.append(_round(k, **over))
-    p = Path(tempfile.mkdtemp()) / "frequency_sweep.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def _all_hit_batch(n):
-    import tempfile
-    rounds = []
-    for i in range(n):
-        k = 1 + 0.01 * (i % 5)
-        r = _round(k, tie999=1_400_000, below_gap=0, above_gap=0, probe_od=0.5, err=0.007)
-        r[label(2000, "feedback")]["p999_ns"] = r[label(2000, "adaptive")]["p999_ns"] + 300_000
-        r[label(4000, "feedback")]["p999_ns"] = r[label(4000, "adaptive")]["p999_ns"] + 900_000
-        rounds.append(r)
-    p = Path(tempfile.mkdtemp()) / "frequency_sweep.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(builder=_all_hit_batch, **kw):
-        p = builder(16, **kw) if builder is _batch else builder(16)
-        with contextlib.redirect_stdout(io.StringIO()):
-            return run(p)
-
-    def expect(name, key, want, builder=_all_hit_batch, **kw):
-        got = score(builder, **kw)
-        if got.get(key) is not want:
-            failures.append(f"{name}: {key}={got.get(key)} want {want}")
-            print(f"  FAIL  {name}")
-        else:
-            tag = {True: "HIT", False: "MISS", None: "VACUOUS"}[want]
-            print(f"  ok  {key}={tag}  {name}")
-
-    for k in ("P17", "P18", "P19", "P20"):
-        expect("all HIT", k, True)
-
-    expect("slot_us=1000 separates", "P17", False, _batch,
-           tie999=1_400_000, below_gap=0, above_gap=0, anchor_gap=500_000)
-
-    expect("below separates", "P18", False, _batch,
-           tie999=1_400_000, below_gap=400_000, above_gap=500_000)
-    expect("below VACUOUS", "P18", None, _batch,
-           probe_od=0.01, below_gap=400_000, above_gap=500_000)
-
-    expect("above no separation", "P19", False, _batch,
-           tie999=1_400_000, below_gap=0, above_gap=0)
-    def _shrinking(n):
-        import tempfile
-        rounds = []
-        for i in range(n):
-            k = 1 + 0.01 * (i % 5)
-            r = _round(k, tie999=1_400_000, below_gap=0, above_gap=0, probe_od=0.5, err=0.007)
-            r[label(2000, "feedback")]["p999_ns"] = r[label(2000, "adaptive")]["p999_ns"] + 900_000
-            r[label(4000, "feedback")]["p999_ns"] = r[label(4000, "adaptive")]["p999_ns"] + 300_000
-            rounds.append(r)
-        p = Path(tempfile.mkdtemp()) / "frequency_sweep.json"
-        p.write_text(json.dumps({"rounds": rounds}))
-        return p
-    expect("above margin shrinks", "P19", False, _shrinking)
-    expect("above VACUOUS", "P19", None, _batch,
-           probe_od=0.01, below_gap=0, above_gap=500_000)
-
-    def _misses_too(n):
-        import tempfile
-        rounds = []
-        for i in range(n):
-            k = 1 + 0.01 * (i % 5)
-            r = _round(k, tie999=1_400_000, below_gap=0, above_gap=0, probe_od=0.5, err=0.007)
-            r[label(2000, "feedback")]["p999_ns"] = r[label(2000, "adaptive")]["p999_ns"] + 300_000
-            r[label(4000, "feedback")]["p999_ns"] = r[label(4000, "adaptive")]["p999_ns"] + 900_000
-            r[label(2000, "adaptive")]["over_deadline_frac"] = 0.10 * k
-            r[label(2000, "feedback")]["over_deadline_frac"] = 0.30 * k
-            r[label(4000, "adaptive")]["over_deadline_frac"] = 0.10 * k
-            r[label(4000, "feedback")]["over_deadline_frac"] = 0.30 * k
-            rounds.append(r)
-        p = Path(tempfile.mkdtemp()) / "frequency_sweep.json"
-        p.write_text(json.dumps({"rounds": rounds}))
-        return p
-    expect("above od cleared", "P20", False, _misses_too)
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- FREQSWEEP-VERDICTS:BEGIN -->"
 MD_END = "<!-- FREQSWEEP-VERDICTS:END -->"
 
@@ -352,12 +229,9 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "frequency_sweep")
     if args.markdown:

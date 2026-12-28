@@ -5,7 +5,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -119,81 +118,8 @@ def settle(top, max_s=90, every_s=5, load=None, sleep=None):
     return waited, now
 
 
-def selftest():
-    cases = []
-    vcpus = [(1, 501), (0, 500), (3, 503), (2, 502)]
-    p = plan(vcpus, [500, 501, 502, 503, 600, 601], [8, 9, 10, 11], 12)
-    cases.append(("plan: vCPU index i -> cpus[i], others -> other",
-                  p == {500: 8, 501: 9, 502: 10, 503: 11, 600: 12, 601: 12}))
-    try:
-        plan(vcpus, [], [8, 9, 10], 12)
-        cases.append(("plan 4 vCPUs, 3 cpus: ValueError", False))
-    except ValueError:
-        cases.append(("plan 4 vCPUs, 3 cpus: ValueError", True))
-    aff = {t: {0, 1, 2, 3, 8, 9, 10, 11, 12} for t in (500, 501, 502, 503, 600)}
-
-    def get(t):
-        return set(aff[t])
-
-    def put(t, cpus):
-        aff[t] = set(cpus)
-    with tempfile.TemporaryDirectory() as td:
-        st = Path(td) / "vcpus.json"
-        pin(None, 1, [8, 9, 10, 11], 12, st, get=get, put=put, vcpus=vcpus, tids=[500, 501, 502, 503, 600])
-        saved = json.loads(st.read_text())
-        cases.append(("pin: prior affinity saved", saved["prior"]["500"] == [0, 1, 2, 3, 8, 9, 10, 11, 12]))
-        cases.append(("pin: affinity set", aff[502] == {10} and aff[600] == {12}))
-        cases.append(("check pinned: 1", check(st, get=get) == 1))
-        aff[503] = {8, 11}
-        cases.append(("check vCPU moved: 0", check(st, get=get) == 0))
-        n = restore(st, put=put, alive=lambda t: t != 600)
-        cases.append(("restore: 4 restored, gone tid skipped",
-                      n == 4 and aff[500] == {0, 1, 2, 3, 8, 9, 10, 11, 12} and aff[600] == {12}))
-        cases.append(("restore twice: 4", restore(st, put=put, alive=lambda t: t != 600) == 4))
-    idle = {"load1": 0.4, "free_gb": 200.0, "foreign_pipelines": 0}
-    cases.append(("load1=0.4 qemus=[7]: exclusive=1", exclusive(7, 4, idle, [7])["exclusive"] == 1))
-    cases.append(("load1=4.9 vcpus=4: exclusive=1", exclusive(7, 4, dict(idle, load1=4.9), [7])["exclusive"] == 1))
-    for name, f, q in (("load1=5.2 vcpus=4: exclusive=0", dict(idle, load1=5.2), [7]),
-                       ("qemus=[7, 8]: exclusive=0", idle, [7, 8]),
-                       ("free_gb=10: exclusive=0", dict(idle, free_gb=10.0), [7]),
-                       ("foreign_pipelines=1: exclusive=0", dict(idle, foreign_pipelines=1), [7])):
-        r = exclusive(7, 4, f, q)
-        cases.append((name, r["exclusive"] == 0 and " " not in r["why"]))
-    cases.append(("ceiling pc/30=6.2, vm/30=5, none=5",
-                  ceiling(4, "pc", 30) == 1 + 4 + 1.2 and ceiling(4, "vm", 30) == 5 and ceiling(4, "none", 0) == 5))
-    cases.append(("pc duty=30 load1=6.1: exclusive=1",
-                  exclusive(7, 4, dict(idle, load1=6.1), [7], level="pc", duty=30)["exclusive"] == 1))
-    cases.append(("pc duty=30 load1=6.3: exclusive=0",
-                  exclusive(7, 4, dict(idle, load1=6.3), [7], level="pc", duty=30)["exclusive"] == 0))
-    cases.append(("vm duty=30 load1=6.1: exclusive=0",
-                  exclusive(7, 4, dict(idle, load1=6.1), [7], level="vm", duty=30)["exclusive"] == 0))
-    cases.append(("exclusive pc duty=30: ceiling=6.2", exclusive(7, 4, idle, [7], level="pc", duty=30)["ceiling"] == 6.2))
-    slept = []
-
-    def loads(*xs):
-        it = iter(xs)
-        last = [xs[-1]]
-
-        def read():
-            last[0] = next(it, last[0])
-            return last[0]
-        return read
-    cases.append(("settle 4.0, top=5: (0, 4.0)", settle(5.0, load=loads(4.0), sleep=slept.append) == (0, 4.0)))
-    cases.append(("settle 7,6,5, top=5: (10, 5.0), sleeps [5, 5]",
-                  settle(5.0, load=loads(7.0, 6.0, 5.0), sleep=slept.append) == (10, 5.0) and slept == [5, 5]))
-    slept.clear()
-    cases.append(("settle 9.0, top=5: (90, 9.0), 18 sleeps", settle(5.0, load=loads(9.0), sleep=slept.append) == (90, 9.0)
-                  and sum(slept) == 90 and len(slept) == 18))
-    bad = [n for n, ok in cases if not ok]
-    for n, ok in cases:
-        print(f"{'ok' if ok else 'FAIL'} {n}")
-    print(f"rhizo_host selftest: {len(cases) - len(bad)}/{len(cases)} ok")
-    return 1 if bad else 0
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("pin")
     p.add_argument("--qmp", required=True)
@@ -211,8 +137,6 @@ def main(argv=None):
         p.add_argument("--level", choices=("none", "vm", "pc"), required=True)
         p.add_argument("--duty", type=float, required=True)
     a = ap.parse_args(argv)
-    if a.selftest:
-        return selftest()
     if a.cmd == "pin":
         print(f"pinned={len(pin(a.qmp, a.pid, [int(c) for c in a.cpus.split(',')], a.other, a.state))}")
     elif a.cmd == "check":

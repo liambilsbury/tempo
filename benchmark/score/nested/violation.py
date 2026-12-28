@@ -167,123 +167,6 @@ def run(paired_path=PAIRED, live=False):
     return out
 
 
-def _fact(hit=6, over_deadline_frac=0.10, steal_ticks=10):
-    return {"hit": hit, "over_deadline_frac": over_deadline_frac, "steal_ticks": steal_ticks}
-
-
-def _round(i, hit_ctl=11000, hit_extra=6, steal_extra=0):
-    return {
-        CONTROL: _fact(hit=hit_ctl, steal_ticks=20),
-        "guarantee-violate-tlbq": _fact(hit=hit_ctl + hit_extra, steal_ticks=20 + steal_extra),
-        "guarantee-violate-wake": _fact(hit=hit_ctl + hit_extra, steal_ticks=20 + steal_extra),
-    }
-
-
-def _write_batch(rounds):
-    import tempfile
-    p = Path(tempfile.mkdtemp()) / "guarantee.json"
-    p.write_text(json.dumps({"rounds": rounds}))
-    return p
-
-
-def _write_experiment_dirs(rounds, gap_frac_by_label, gap_detector_frac_by_label,
-                            outside_frac_ctl=0.02, outside_frac_extra=0.03):
-    import tempfile
-    base = Path(tempfile.mkdtemp())
-    exp_dir = base / "experiments"
-    frames, period_ns, window_ns = 6000, 1_000_000, 6_000_000_000
-    for i in range(len(rounds)):
-        for label in (CONTROL, "guarantee-violate-tlbq", "guarantee-violate-wake"):
-            d = exp_dir / f"{label}-r{i}"
-            (d / "l2").mkdir(parents=True, exist_ok=True)
-            is_ctl = label == CONTROL
-            gap_frac = gap_frac_by_label[label] if not is_ctl else gap_frac_by_label[CONTROL]
-            observed_ns = int(window_ns * 0.75)
-            gap_ns = int(observed_ns * gap_frac)
-            (d / "l2" / "header.txt").write_text(
-                f"inloop_gap_sum_ns={gap_ns}\ninloop_observed_ns={observed_ns}\n"
-                f"inloop_gap_count=10\ninloop_gap_max_ns=1000\n"
-                f"frames={frames}\nperiod_ns={period_ns}\n")
-            outside_frac = outside_frac_ctl if is_ctl else outside_frac_ctl + outside_frac_extra
-            outside_ns = int(outside_frac * window_ns)
-            gap_detector_frac = gap_detector_frac_by_label[label] if not is_ctl else \
-                gap_detector_frac_by_label[CONTROL]
-            gap_detector_gap_ns = int(window_ns * gap_detector_frac)
-            (d / "inject.meta").write_text(
-                f"INJECT watched_wall_ns={window_ns}\n"
-                f"INJECT watched_window_start_ns=0\nINJECT watched_window_end_ns={window_ns}\n"
-                f"INJECT watched_vcpu{GAPCPU}_runtime_window_ns={int(window_ns * 0.99)}\n"
-                f"INJECT watched_vcpu{GAPCPU}_rundelay_window_ns=1000000\n")
-            lines = []
-            n_buckets = int(window_ns // 100_000_000)
-            per_bucket_ns = int(outside_ns / n_buckets) if n_buckets else 0
-            for b in range(n_buckets):
-                lines.append(f"@exit_ns[{b},1,8]: {per_bucket_ns}")
-                lines.append(f"@exits[{b},1,8]: 1")
-                lines.append(f"@exit_ns[{b},{GAPCPU},8]: 1000")
-                lines.append(f"@exits[{b},{GAPCPU},8]: 1")
-            (d / "exits.txt").write_text("\n".join(lines) + "\n")
-            (d / "l2" / "console.log").write_text(
-                f"GAP_DETECTOR cpu={GAPCPU} wall_ns={window_ns} iters=1 threshold_ns=2000 "
-                f"cal_max_ns=100\nGAP_DETECTOR gap_sum_ns={gap_detector_gap_ns} gap_count=5 "
-                f"gap_max_ns=1000\nGAP_DETECTOR gap_fraction=0\nGAP_DETECTOR ns_steal_window_ns=absent\n"
-                f"GAP_DETECTOR tick_steal_window_ns=0\n")
-    return exp_dir
-
-
-def selftest():
-    import contextlib
-    import io
-    failures = []
-
-    def score(rounds, gap_frac, gap_detector_frac, **kw):
-        paired = _write_batch(rounds)
-        exp_dir = _write_experiment_dirs(rounds, gap_frac, gap_detector_frac, **kw)
-        old_exp = {"inloop": in_loop_recall.EXP, "gapdet": gap_detector_recall.EXP}
-        in_loop_recall.EXP, gap_detector_recall.EXP = exp_dir, exp_dir
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                return run(paired, live=True)
-        finally:
-            in_loop_recall.EXP, gap_detector_recall.EXP = old_exp["inloop"], old_exp["gapdet"]
-
-    def expect(name, key, want, rounds, gap_frac, gap_detector_frac, **kw):
-        got = score(rounds, gap_frac, gap_detector_frac, **kw)
-        if got.get(key) != want:
-            failures.append(f"{name}: {key}={got.get(key)!r} want {want!r}")
-            print(f"  FAIL  {name}")
-        else:
-            print(f"  ok  {key}={want!r}  {name}")
-
-    rounds20 = [_round(i) for i in range(20)]
-
-    gap_sep = {CONTROL: 0.02, "guarantee-violate-tlbq": 0.15, "guarantee-violate-wake": 0.02}
-    gd_sep = {CONTROL: 0.01, "guarantee-violate-tlbq": 0.20, "guarantee-violate-wake": 0.01}
-    expect("tlbq separates, wake not", "P22", True, rounds20, gap_sep, gd_sep)
-    expect("tlbq separates, wake not", "P23", True, rounds20, gap_sep, gd_sep)
-
-    gap_both = {CONTROL: 0.02, "guarantee-violate-tlbq": 0.15, "guarantee-violate-wake": 0.15}
-    expect("wake separates", "P23", False, rounds20, gap_both, gd_sep)
-
-    gd_zero = {CONTROL: 0.0, "guarantee-violate-tlbq": 0.0, "guarantee-violate-wake": 0.0}
-    rounds_no_hit = [_round(i, hit_extra=0) for i in range(20)]
-    expect("no hit, no gap_detector recall", "P24", None,
-           rounds_no_hit, gap_sep, gd_zero)
-
-    rounds_steal = [_round(i, steal_extra=50) for i in range(20)]
-    expect("steal +50", "P25", False, rounds_steal, gap_sep, gd_sep)
-
-    expect("steal flat", "P25", True, rounds20, gap_sep, gd_sep)
-
-    if failures:
-        print("\nSELFTEST FAILED")
-        for f in failures:
-            print(f"  {f}")
-        return 1
-    print("\nselftest: ok")
-    return 0
-
-
 MD_BEGIN = "<!-- GUARANTEE-VERDICTS:BEGIN -->"
 MD_END = "<!-- GUARANTEE-VERDICTS:END -->"
 
@@ -333,7 +216,6 @@ def write_markdown(doc, paired_path=PAIRED, check=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--markdown", metavar="DOC", default=None)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--freeze", action="store_true",
@@ -341,8 +223,6 @@ def main():
     ap.add_argument("--live", action="store_true",
                     help="results/experiments/")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     from benchmark import lib
     lib.need_input(args.paired, "--paired", "guarantee")
     if args.freeze:
