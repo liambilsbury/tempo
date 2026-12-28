@@ -192,66 +192,12 @@ def run(paired_path=PAIRED):
     return out
 
 
-MD_BEGIN = "<!-- ADAPT-VERDICTS:BEGIN -->"
-MD_END = "<!-- ADAPT-VERDICTS:END -->"
-
-
-def markdown(paired_path=PAIRED):
-    import contextlib
-    import io
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        got = run(paired_path)
-    if not got:
-        return f"{MD_BEGIN}\n*unscored*\n{MD_END}"
-    titles = {
-        "P5": "in-loop detector cost < bound, recall < gap_detector",
-        "P6": "od adaptive <= 0.5 x fixed-hi-probe",
-        "P7": "adaptive relerr, full_quality_frac in bounds",
-        "P8": "adaptive not dominated by fixed-lo",
-    }
-    out = [MD_BEGIN, "", "| prediction | claim | verdict |", "|---|---|---|"]
-    for k in ("P5", "P6", "P7", "P8"):
-        v = got.get(k)
-        out.append(f"| **{k}** | {titles[k]} | **{'HIT' if v else 'MISS'}** |")
-    out += ["", "*`benchmark/score/nested/quality_shedding.py`*", "",
-            "```", buf.getvalue().rstrip(), "```", "", MD_END]
-    return "\n".join(out)
-
-
-def write_markdown(doc, paired_path=PAIRED, check=False):
-    from benchmark import lib
-    lib.refuse_unpublishable_json(paired_path)
-    p = Path(doc)
-    if not p.is_absolute():
-        p = ROOT / p
-    text = p.read_text()
-    block = markdown(paired_path)
-    if MD_BEGIN not in text or MD_END not in text:
-        raise SystemExit(f"{doc}: no markers")
-    head, rest = text.split(MD_BEGIN, 1)
-    _, tail = rest.split(MD_END, 1)
-    if check:
-        current = MD_BEGIN + rest.split(MD_END, 1)[0] + MD_END
-        if lib.renamed_translator(("path", "env", "flag", "label", "text"))(current).strip() != block.strip():
-            raise SystemExit(f"{doc}: block differs")
-        return p
-    p.write_text(head + block + tail)
-    return p
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", default=str(PAIRED))
-    ap.add_argument("--markdown", metavar="DOC", default=None)
-    ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     from benchmark import lib
     lib.need_input(a.paired, "--paired", "adapt")
-    if a.markdown:
-        p = write_markdown(a.markdown, a.paired, check=a.check)
-        print(f"{p}: {'ok' if a.check else 'written'}")
-        return 0
     run(a.paired)
     return 0
 

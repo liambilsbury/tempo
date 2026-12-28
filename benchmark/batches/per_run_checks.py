@@ -5,10 +5,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "results" / "experiments"
-sys.path.insert(0, str(ROOT))
-from benchmark import lib   # noqa: E402
-OFF_PIN_OLD = [o + "_busy_cpus" for o in lib.old_names("off_pin")]
-LEFTOVER_OLD = lib.old_names("leftover_ipi_probes")
 USAGE = """usage: per_run_checks.py <paired.json> <label...>
        per_run_checks.py --attempted <paired.json> <n>
        per_run_checks.py --status <paired.json> <n> <label...>
@@ -54,10 +50,10 @@ def rows(d, labels, runs=RUNS):
             fact = r.get(label) if isinstance(r, dict) else None
             hit = fact.get("hit", "-") if isinstance(fact, dict) else "-"
             yield (run, host.get("exclusive", "-"), host.get("exclusive_end", "-") or "-",
-                   next((host[k] for k in ["off_pin_busy_cpus"] + OFF_PIN_OLD if k in host), "-"), probe.get("probe_covers_inject", "-"),
+                   host.get("off_pin_busy_cpus", "-"), probe.get("probe_covers_inject", "-"),
                    probe.get("probe_lost", "-"), hit, host.get("topology", "-"),
                    kern.get("kernel_image_preempt", "-"), probe.get("probe", "-"),
-                   next((probe[k] for k in ["leftover_ipi_probes"] + LEFTOVER_OLD if k in probe), "-"))
+                   probe.get("leftover_ipi_probes", "-"))
 
 
 def strip_prefix(prefix, src, dst):

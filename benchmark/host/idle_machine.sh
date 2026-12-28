@@ -7,10 +7,6 @@ POLL="${IDLE_POLL_S:-5}"; PID_WAIT="${IDLE_PID_WAIT_S:-900}"; APPLY_WAIT="${IDLE
 CPU="$SYS/devices/system/cpu"
 ROOT="$(cd "$(dirname "$SELF")/../.." && pwd)"
 RESD="${IDLE_RESULTS:-$ROOT/results/experiments}"
-renamed_old() { awk -F'\t' -v n="$1" '$2 == n { print $1 }' "$ROOT/benchmark/renamed.tsv" 2>/dev/null; }
-OLD_RUN="$(renamed_old 'run_batches-<stamp>')"; OLD_RUN="${OLD_RUN%<stamp>}"
-# shellcheck disable=SC2207
-ONE_ROUND_PFXS=(one-round- $(renamed_old 'one-round-*' | sed 's/[*]$//'))
 
 USAGE="sudo bash benchmark/host/idle_machine.sh start <idle dir> <run pidfile> [--pins L] [--vm-cores L] [--summary F] [--log F]
 sudo bash benchmark/host/idle_machine.sh restore [<idle dir>/system.state]
@@ -263,20 +259,15 @@ watch_run() {
 }
 
 latest_unrestored() {
-    local st qd base stamp p newest="" newest_stamp=""
+    local st qd base stamp newest="" newest_stamp=""
     while IFS= read -r st; do
         qd="$(dirname "$st")"
         tail -1 "$qd/restore.txt" 2>/dev/null | grep -q '^host restore (.*): OK -- ' && continue
         tail -1 "$qd/restore-reboot.txt" 2>/dev/null | grep -q '^host restore (.*): OK -- ' && continue
         base="$(basename "$(dirname "$qd")")"
-        case "$base" in
-            run_batches-*) stamp="${base#run_batches-}" ;;
-            "$OLD_RUN"*) stamp="${base#"$OLD_RUN"}" ;;
-            *) stamp="$base" ;;
-        esac
-        for p in "${ONE_ROUND_PFXS[@]}"; do [[ "$stamp" == "$p"* ]] && { stamp="${stamp#"$p"}"; break; }; done
+        stamp="${base#run_batches-}"; stamp="${stamp#one-round-}"
         if [ -z "$newest_stamp" ] || [[ "$stamp" > "$newest_stamp" ]]; then newest_stamp="$stamp"; newest="$st"; fi
-    done < <(find "$RESD" -maxdepth 3 \( -path '*/run_batches-*/idle/system.state' ${OLD_RUN:+-o -path "*/$OLD_RUN*/idle/system.state"} \) 2>/dev/null)
+    done < <(find "$RESD" -maxdepth 3 -path '*/run_batches-*/idle/system.state' 2>/dev/null)
     echo "$newest"
 }
 

@@ -93,28 +93,14 @@ fi
 RES=results/experiments
 [ "$TESTRUN" = 1 ] && RES="$TEMPO_RUN_BATCHES_RESULTS"
 [ "$DRYRES" = 1 ] && RES="$TEMPO_RUN_BATCHES_DRY_RESULTS"
-renamed_old() { awk -F'\t' -v n="$1" '$2 == n { print $1 }' benchmark/renamed.tsv 2>/dev/null; }
-OLD_RUN="$(renamed_old 'run_batches-<stamp>')"; OLD_RUN="${OLD_RUN%<stamp>}"
-# shellcheck disable=SC2207
-ONE_ROUND_PFXS=(one-round- $(renamed_old 'one-round-*' | sed 's/[*]$//'))
-OLD_WORD="$(renamed_old run_batches)"; OLD_OUT="$(renamed_old 'run_batches:')"
-OLD_SH="$(renamed_old benchmark/batches/run_all.sh | grep /)"
-OUTCOME_RE="^(run_batches:${OLD_OUT:+|$(sed 's/[][\.^$*+?(){}|]/\\&/g' <<<"$OLD_OUT")}) (all batches complete|[0-9]+ batch\(es\) need attention)"
-run_file() {
-    if [ -n "$OLD_WORD" ] && [ ! -e "$1/run_batches.$2" ] && [ -e "$1/$OLD_WORD.$2" ]; then echo "$1/$OLD_WORD.$2"
-    else echo "$1/run_batches.$2"; fi
-}
+OUTCOME_RE="^run_batches: (all batches complete|[0-9]+ batch\(es\) need attention)"
 run_dirs() {
     local d
-    for d in "$RES"/run_batches-*/ ${OLD_RUN:+"$RES"/"$OLD_RUN"*/}; do [ -d "$d" ] && echo "${d%/}"; done
+    for d in "$RES"/run_batches-*/; do [ -d "$d" ] && echo "${d%/}"; done
 }
 run_stamp() {
-    local rest p
-    case "$1" in run_batches-*) rest="${1#run_batches-}";; *) rest="${1#"$OLD_RUN"}";; esac
-    for p in "${ONE_ROUND_PFXS[@]}"; do
-        [[ "$rest" == "$p"* ]] && { echo "one-round ${rest#"$p"}"; return; }
-    done
-    echo "real $rest"
+    local rest="${1#run_batches-}"
+    if [[ "$rest" == one-round-* ]]; then echo "one-round ${rest#one-round-}"; else echo "real $rest"; fi
 }
 unrestored() {
     local f
@@ -128,12 +114,7 @@ run_alive() {
     local cmd
     [ -n "$1" ] && [ -d "/proc/$1" ] || return 1
     cmd="$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)"
-    [[ "$cmd" == *benchmark/batches/run_all.sh*--foreground* ]] && return 0
-    local old
-    while read -r old; do
-        [ -n "$old" ] && [[ "$cmd" == *"$old"*--foreground* ]] && return 0
-    done <<<"$OLD_SH"
-    return 1
+    [[ "$cmd" == *benchmark/batches/run_all.sh*--foreground* ]]
 }
 dur() {
     local t="$1"
@@ -261,12 +242,12 @@ if [ "$CHECK" = 1 ]; then
     live=""
     mapfile -t ODS < <(run_dirs)
     for od in "${ODS[@]}"; do
-        pf="$(run_file "$od" pid)"; [ -f "$pf" ] || continue
+        pf="$od/run_batches.pid"; [ -f "$pf" ] || continue
         run_alive "$(tr -dc '0-9' < "$pf")" && live="$od"
     done
     if [ -n "$live" ]; then
         read -r kind stamp <<<"$(run_stamp "$(basename "$live")")"; [ "$kind" = real ] && kind=run
-        pf="$(run_file "$live" pid)"; lf="$(run_file "$live" log)"
+        pf="$live/run_batches.pid"; lf="$live/run_batches.log"
         stage="$(sed -n 's/^== \(.*\) ==$/\1/p' "$lf" 2>/dev/null | tail -1)"
         el=$(( $(date +%s) - $(stat -c %Y "$pf") ))
         echo "run_batches: check: running $live, pid $(tr -dc '0-9' < "$pf")"
@@ -284,8 +265,7 @@ if [ "$CHECK" = 1 ]; then
         UNRES+=("$od")
         [ "$rr" = 2 ] && RBAD+=("$od: earlier boot, mismatch: $(mismatch_text)")
     done
-    f="$(ls -t "$RES"/run_batches-*/summary.txt "$RES"/run_batches-*/run_batches.pid ${OLD_RUN:+"$RES"/"$OLD_RUN"*/summary.txt} \
-        ${OLD_RUN:+${OLD_WORD:+"$RES"/"$OLD_RUN"*/"$OLD_WORD".pid}} 2>/dev/null | head -1)"
+    f="$(ls -t "$RES"/run_batches-*/summary.txt "$RES"/run_batches-*/run_batches.pid 2>/dev/null | head -1)"
     if [ -z "$f" ]; then
         echo "check: NOT OK -- no run under $RES"
         exit 1
@@ -319,7 +299,7 @@ if [ "$CHECK" = 1 ]; then
         echo "run_batches: check: all restored"
     fi
     outcome="$(grep -E "$OUTCOME_RE" "$d/summary.txt" 2>/dev/null | tail -1)"
-    started="$(stat -c %Y "$(run_file "$d" pid)" 2>/dev/null || stat -c %Y "$d/header.txt" 2>/dev/null)"; bt="$(boot_time_now)"
+    started="$(stat -c %Y "$d/run_batches.pid" 2>/dev/null || stat -c %Y "$d/header.txt" 2>/dev/null)"; bt="$(boot_time_now)"
     BYRESTART=0
     if [[ "$started" =~ ^[0-9]+$ && "$bt" =~ ^[0-9]+$ ]] && [ "$started" -lt "$bt" ] \
        && { [ -z "$outcome" ] || grep -q '^INTERRUPTED (exit' "$d/summary.txt" 2>/dev/null; }; then BYRESTART=1; fi
