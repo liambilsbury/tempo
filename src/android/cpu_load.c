@@ -23,33 +23,28 @@ struct cpu_load {
 static uint64_t epoch_ns, until_ns, slot_ns, on_ns;
 static int rt_prio;
 
-static uint64_t ts_ns(struct timespec ts)
-{
+static uint64_t ts_ns(struct timespec ts) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static uint64_t boottime_ns(void)
-{
+static uint64_t boottime_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_BOOTTIME, &ts);
     return ts_ns(ts);
 }
 
-static void sleep_until(uint64_t t)
-{
+static void sleep_until(uint64_t t) {
     struct timespec ts = {.tv_sec = (time_t)(t / 1000000000ull), .tv_nsec = (long)(t % 1000000000ull)};
     while (clock_nanosleep(CLOCK_BOOTTIME, TIMER_ABSTIME, &ts, NULL) == EINTR)
         ;
 }
 
-static void die(const char *what)
-{
+static void die(const char *what) {
     fprintf(stderr, "cpu_load: %s: %s\n", what, strerror(errno));
     exit(2);
 }
 
-static void *spin(void *v)
-{
+static void *spin(void *v) {
     struct cpu_load *h = v;
     cpu_set_t set;
     CPU_ZERO(&set);
@@ -87,15 +82,13 @@ static void *spin(void *v)
     return NULL;
 }
 
-static void usage(void)
-{
+static void usage(void) {
     fprintf(stderr, "usage: cpu_load --cpus N[,N...] --log PATH [--duration-s N] [--duty PCT] "
                     "[--slot-us N] [--rt-prio N]\n");
     exit(2);
 }
 
-static long num(const char *flag, const char *s, long lo)
-{
+static long num(const char *flag, const char *s, long lo) {
     char *end;
     errno = 0;
     long v = strtol(s, &end, 10);
@@ -106,8 +99,7 @@ static long num(const char *flag, const char *s, long lo)
     return v;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     const char *cpus = NULL, *logpath = NULL;
     long duration = 30, duty = 100, slot_us = 1000;
 

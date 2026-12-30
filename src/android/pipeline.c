@@ -23,8 +23,7 @@ static uint64_t hint_frame_t0;
 static uint64_t hint_reports, hint_errors;
 static int hint_last_rc;
 
-static uint64_t boottime_ns(void)
-{
+static uint64_t boottime_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_BOOTTIME, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
@@ -32,8 +31,7 @@ static uint64_t boottime_ns(void)
 
 #define obs(...) (printf(__VA_ARGS__), fflush(stdout))
 
-static void hint_close(void)
-{
+static void hint_close(void) {
     if (!hint_session)
         return;
     obs("OBS hint_reports=%" PRIu64 "\nOBS hint_report_errors=%" PRIu64 "\nOBS hint_last_rc=%d\n",
@@ -42,8 +40,7 @@ static void hint_close(void)
     hint_session = NULL;
 }
 
-static void hint_open(void)
-{
+static void hint_open(void) {
     if (!hint_wanted)
         return;
     APerformanceHintManager *mgr = APerformanceHint_getManager();
@@ -63,8 +60,7 @@ static void hint_open(void)
     atexit(hint_close);
 }
 
-static int hint_mlockall(int flags)
-{
+static int hint_mlockall(int flags) {
     int rc = mlockall(flags);
     int saved = errno;
     obs("OBS tid=%d\n", (int)syscall(SYS_gettid));
@@ -73,24 +69,21 @@ static int hint_mlockall(int flags)
     return rc;
 }
 
-static int hint_semtimedwait(IMAGE *im, int index, const struct timespec *ts)
-{
+static int hint_semtimedwait(IMAGE *im, int index, const struct timespec *ts) {
     int rc = ImageStreamIO_semtimedwait(im, index, ts);
     if (rc == 0)
         hint_frame_t0 = boottime_ns();
     return rc;
 }
 
-static int hint_clock_nanosleep(clockid_t clk, int flags, const struct timespec *req, struct timespec *rem)
-{
+static int hint_clock_nanosleep(clockid_t clk, int flags, const struct timespec *req, struct timespec *rem) {
     int rc = clock_nanosleep(clk, flags, req, rem);
     if (rc == 0)
         hint_frame_t0 = boottime_ns();
     return rc;
 }
 
-static void hint_report_frame(void)
-{
+static void hint_report_frame(void) {
     if (!hint_session || !hint_frame_t0)
         return;
     int r = APerformanceHint_reportActualWorkDuration(hint_session, (int64_t)(boottime_ns() - hint_frame_t0));
@@ -103,8 +96,7 @@ static void hint_report_frame(void)
     hint_frame_t0 = 0;
 }
 
-static long hint_sempost(IMAGE *im, long index)
-{
+static long hint_sempost(IMAGE *im, long index) {
     long rc = ImageStreamIO_sempost(im, index);
     hint_report_frame();
     return rc;
@@ -115,8 +107,7 @@ _Static_assert(sizeof(struct frame_hdr) == 72, "frame_hdr != 72 bytes");
 static struct frame_hdr *record_buf;
 static long record_cap, record_count, record_over;
 
-static void record_hdr_put(float *buf, const struct frame_hdr *h)
-{
+static void record_hdr_put(float *buf, const struct frame_hdr *h) {
     hdr_put(buf, h);
     if (!record_buf)
         return;
@@ -126,8 +117,7 @@ static void record_hdr_put(float *buf, const struct frame_hdr *h)
         record_over++;
 }
 
-static int record_open(long frames)
-{
+static int record_open(long frames) {
     record_buf = malloc((size_t)frames * sizeof(*record_buf));
     if (!record_buf)
         return -1;
@@ -136,8 +126,7 @@ static int record_open(long frames)
     return 0;
 }
 
-static int record_write(const char *path)
-{
+static int record_write(const char *path) {
     if (record_over) {
         fprintf(stderr, "pipeline: record over=%ld cap=%ld\n", record_over, record_cap);
         return 2;
@@ -168,8 +157,7 @@ static int record_write(const char *path)
 #include "../pipeline/pipeline.c"
 #undef main
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     struct android_args a;
     char err[160];
     if (android_args(&argc, argv, &a, err, sizeof(err)) != 0) {

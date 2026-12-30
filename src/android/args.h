@@ -14,8 +14,7 @@ struct android_args {
     const char *record;
 };
 
-static int android_count(const char *flag, const char *v, long *out, char *err, size_t errlen)
-{
+static int android_count(const char *flag, const char *v, long *out, char *err, size_t errlen) {
     char *end;
     errno = 0;
     long n = strtol(v, &end, 10);
@@ -27,8 +26,7 @@ static int android_count(const char *flag, const char *v, long *out, char *err, 
     return 0;
 }
 
-static int android_args(int *argc, char **argv, struct android_args *a, char *err, size_t errlen)
-{
+static int android_args(int *argc, char **argv, struct android_args *a, char *err, size_t errlen) {
     int out = 1;
     a->stage = NULL;
     a->period_ns = 0;

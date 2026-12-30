@@ -27,10 +27,6 @@ def inject_meta(outdir):
     return d
 
 
-def thawed(frozen_path):
-    return json.loads((ROOT / frozen_path).read_text())["classes"]
-
-
 def gather(paired_path):
     rounds = json.loads((ROOT / paired_path).read_text())["rounds"]
     labels = [k for k in rounds[0] if k != "control"] if rounds else []
@@ -40,102 +36,64 @@ def gather(paired_path):
         for i, r in enumerate(rounds):
             if label not in r or "control" not in r:
                 continue
-            cm = inject_meta(EXP / f"control-r{i}")
-            hm = inject_meta(EXP / f"{label}-r{i}")
-            if not cm or not hm:
+            control_meta = inject_meta(EXP / f"control-r{i}")
+            condition_meta = inject_meta(EXP / f"{label}-r{i}")
+            if not control_meta or not condition_meta:
                 continue
-            told = (hm.get("watched_vcpu_rundelay_window_ns", 0)
-                    - cm.get("watched_vcpu_rundelay_window_ns", 0))
-            read = (r[label]["steal_ticks"] - r["control"]["steal_ticks"]) * USER_HZ_NS
-            lost = (cm.get("watched_runtime_window_ns", 0)
-                    - hm.get("watched_runtime_window_ns", 0))
-            rows.append({"round": i, "told_ns": told, "read_ns": read, "lost_ns": lost})
+            run_delay_ns = (condition_meta.get("watched_vcpu_rundelay_window_ns", 0)
+                            - control_meta.get("watched_vcpu_rundelay_window_ns", 0))
+            steal_ns = (r[label]["steal_ticks"] - r["control"]["steal_ticks"]) * USER_HZ_NS
+            runtime_lost_ns = (control_meta.get("watched_runtime_window_ns", 0)
+                               - condition_meta.get("watched_runtime_window_ns", 0))
+            rows.append({"round": i, "run_delay_ns": run_delay_ns, "steal_ns": steal_ns,
+                         "runtime_lost_ns": runtime_lost_ns})
         if rows:
             out[label] = rows
     return out
 
 
 def ratios(rows):
-    pres = [r["read_ns"] / r["told_ns"] for r in rows if r["told_ns"] > 0]
-    defi = [r["told_ns"] / r["lost_ns"] for r in rows if r["lost_ns"] > 0]
-    tot = [r["read_ns"] / r["lost_ns"] for r in rows if r["lost_ns"] > 0]
-    return pres, defi, tot
+    steal_per_run_delay = [r["steal_ns"] / r["run_delay_ns"] for r in rows if r["run_delay_ns"] > 0]
+    run_delay_per_runtime_lost = [r["run_delay_ns"] / r["runtime_lost_ns"] for r in rows if r["runtime_lost_ns"] > 0]
+    steal_per_runtime_lost = [r["steal_ns"] / r["runtime_lost_ns"] for r in rows if r["runtime_lost_ns"] > 0]
+    return steal_per_run_delay, run_delay_per_runtime_lost, steal_per_runtime_lost
 
 
-def report(paired_path, frozen="results/earlier_phase/frozen/stealgap-frozen.json", live=False):
-    data = (thawed(frozen) if (not live and (ROOT / frozen).exists())
-            else gather(paired_path))
-    if not data:
+def median_and_range(values):
+    return f"{median(values):.2f} [{min(values):.2f}-{max(values):.2f}]" if values else "-"
+
+
+def report(classes):
+    if not classes:
         print("no paired rounds", file=sys.stderr)
         return 1
-    print("T=run_delay G=steal L=runtime deficit\n")
-    hdr = (f"{'class':9} {'n':>3} {'T ms':>9} {'G ms':>9} {'L ms':>9} "
-           f"{'G/T presentation':>19} {'T/L definitional':>19} {'G/L overall':>13}")
-    print(hdr)
-    print("-" * len(hdr))
-    summary = {}
-    for label, rows in data.items():
-        pres, defi, tot = ratios(rows)
-        fmt = lambda xs: (f"{median(xs):.2f} [{min(xs):.2f}-{max(xs):.2f}]" if xs else "-")
-        summary[label] = {
-            "n": len(rows),
-            "told_ms": median([r["told_ns"] for r in rows]) / 1e6,
-            "read_ms": median([r["read_ns"] for r in rows]) / 1e6,
-            "lost_ms": median([r["lost_ns"] for r in rows]) / 1e6,
-            "presentation": pres, "definitional": defi, "overall": tot,
-        }
-        s = summary[label]
-        print(f"{label:9} {s['n']:>3} {s['told_ms']:>9.0f} {s['read_ms']:>9.0f} "
-              f"{s['lost_ms']:>9.0f} {fmt(pres):>19} {fmt(defi):>19} {fmt(tot):>13}")
-
-
-    allp = [x for s in summary.values() for x in s["presentation"]]
-    alld = [x for s in summary.values() for x in s["definitional"]]
-    if allp and alld:
-        mp, md = median(allp), median(alld)
-        print(f"\nall: presentation {mp:.2f} definitional {md:.2f}")
-    return summary
-
-
-def verdict(paired="results/earlier_phase/paired/paired-stealgap.json", frozen="results/earlier_phase/frozen/stealgap-frozen.json"):
-    data = thawed(frozen) if (ROOT / frozen).exists() else gather(paired)
-    allp, alld, allo = [], [], []
-    for rows in data.values():
-        p, d, o = ratios(rows)
-        allp += p
-        alld += d
-        allo += o
-    return {"presentation": median(allp) if allp else None,
-            "definitional": median(alld) if alld else None,
-            "overall": median(allo) if allo else None}
-
-
-def freeze(paired_path, out_path):
-    from benchmark import lib
-    lib.refuse_unpublishable_experiments()
-    data = gather(paired_path)
-    p = ROOT / out_path
-    p.write_text(json.dumps({"source": str(paired_path), "classes": data},
-                            indent=1, sort_keys=True) + "\n")
-    print(f"froze {sum(len(v) for v in data.values())} -> {out_path}")
+    header = (f"{'class':9} {'n':>3} {'run_delay ms':>13} {'steal ms':>9} {'runtime lost ms':>16} "
+              f"{'steal/run_delay':>19} {'run_delay/lost':>19} {'steal/lost':>19}")
+    print(header)
+    print("-" * len(header))
+    all_steal_per_run_delay, all_run_delay_per_runtime_lost = [], []
+    for label, rows in classes.items():
+        steal_per_run_delay, run_delay_per_runtime_lost, steal_per_runtime_lost = ratios(rows)
+        all_steal_per_run_delay += steal_per_run_delay
+        all_run_delay_per_runtime_lost += run_delay_per_runtime_lost
+        run_delay_ms, steal_ms, runtime_lost_ms = (median([r[k] for r in rows]) / 1e6
+                                                   for k in ("run_delay_ns", "steal_ns", "runtime_lost_ns"))
+        print(f"{label:9} {len(rows):>3} {run_delay_ms:>13.0f} {steal_ms:>9.0f} {runtime_lost_ms:>16.0f} "
+              f"{median_and_range(steal_per_run_delay):>19} {median_and_range(run_delay_per_runtime_lost):>19} "
+              f"{median_and_range(steal_per_runtime_lost):>19}")
+    if all_steal_per_run_delay and all_run_delay_per_runtime_lost:
+        print(f"\nall: steal/run_delay {median(all_steal_per_run_delay):.2f} "
+              f"run_delay/lost {median(all_run_delay_per_runtime_lost):.2f}")
     return 0
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--paired", default="results/earlier_phase/paired/paired-stealgap.json")
-    ap.add_argument("--frozen", default="results/earlier_phase/frozen/stealgap-frozen.json")
-    ap.add_argument("--live", action="store_true",
-                    help="results/experiments/")
-    ap.add_argument("--freeze")
+    ap.add_argument("--paired", required=True)
     a = ap.parse_args()
-    if a.live or a.freeze or not (ROOT / a.frozen).exists():
-        from benchmark import lib
-        lib.need_input(a.paired, "--paired", "steal_gap")
-    if a.freeze:
-        return freeze(a.paired, a.freeze)
-    report(a.paired, a.frozen, a.live)
-    return 0
+    from benchmark import lib
+    lib.need_input(a.paired, "--paired", "steal_gap")
+    return report(gather(a.paired))
 
 
 if __name__ == "__main__":

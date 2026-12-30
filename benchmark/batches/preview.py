@@ -21,7 +21,7 @@ def conditions(level, kernel_dir="build", prefix=""):
     n = prefix + NAME[level]
     if level == "l0":
         e = f"TEMPO_LEVEL=host,{LOOP},{OBSERVE}"
-        out = [f"{n}-control:none:0:{e}", f"{n}-hog-d{L0_DUTY}:cpu-load:{L0_DUTY}:{e}"]
+        out = [f"{n}-control:none:0:{e}", f"{n}-cpu-d{L0_DUTY}:cpu-load:{L0_DUTY}:{e}"]
         return out + [f"{n}-{lab}:{mode}:{arg}:{e}" for lab, mode, arg in CLASSES]
     guest = f"{LOOP},TEMPO_KERNEL={kernel_dir}/kernel-nonrt/vmlinuz"
     out = [f"{n}-control:none:0:{guest},{OBSERVE}"]

@@ -50,8 +50,7 @@ static int headroom_on, headroom_interval_ms, headroom_window_ms, headroom_spin_
 static int headroom_gen, headroom_going, headroom_exited;
 static pthread_t headroom_thread;
 
-static int write_file(const char *name, const char *text)
-{
+static int write_file(const char *name, const char *text) {
     char path[PATH_MAX], tmp[PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s", files_dir, name);
     snprintf(tmp, sizeof(tmp), "%s/%s.tmp", files_dir, name);
@@ -74,15 +73,13 @@ static int write_file(const char *name, const char *text)
     return rename(tmp, path);
 }
 
-static void remove_file(const char *name)
-{
+static void remove_file(const char *name) {
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s", files_dir, name);
     unlink(path);
 }
 
-static void write_error(const char *reason)
-{
+static void write_error(const char *reason) {
     char line[128];
     snprintf(line, sizeof(line), "RC error=%s\n", reason);
     __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", line);
@@ -90,8 +87,7 @@ static void write_error(const char *reason)
         __android_log_print(ANDROID_LOG_ERROR, TAG, "write %s/rc: %s", files_dir, strerror(errno));
 }
 
-static const char *read_args(void)
-{
+static const char *read_args(void) {
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/run.args", files_dir);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -119,8 +115,7 @@ static const char *read_args(void)
     return NULL;
 }
 
-static const char *build_stages(void)
-{
+static const char *build_stages(void) {
     char *lines[STAGES];
     if (run_args_split(args_text, lines, STAGES) != STAGES)
         return "not_four_lines";
@@ -146,8 +141,7 @@ static const char *build_stages(void)
     return NULL;
 }
 
-static void exec_stage(int i, const sigset_t *empty, const struct sigaction *dfl)
-{
+static void exec_stage(int i, const sigset_t *empty, const struct sigaction *dfl) {
     for (int s = 1; s < NSIG; s++)
         sigaction(s, dfl, NULL);
     sigprocmask(SIG_SETMASK, empty, NULL);
@@ -166,8 +160,7 @@ static void exec_stage(int i, const sigset_t *empty, const struct sigaction *dfl
     _exit(127);
 }
 
-static int wait_stage(pid_t pid)
-{
+static int wait_stage(pid_t pid) {
     int st;
     pid_t r;
     do
@@ -182,8 +175,7 @@ static int wait_stage(pid_t pid)
     return -1;
 }
 
-static const char *read_headroom_args(void)
-{
+static const char *read_headroom_args(void) {
     char path[PATH_MAX], text[HEADROOM_ARGS_BYTES];
     headroom_on = 0;
     snprintf(path, sizeof(path), "%s/headroom.args", files_dir);
@@ -204,22 +196,19 @@ static const char *read_headroom_args(void)
     return NULL;
 }
 
-static long long boottime_ns(void)
-{
+static long long boottime_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_BOOTTIME, &t);
     return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
-static long long thread_cpu_ns(void)
-{
+static long long thread_cpu_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
-static void spin_cpu_ms(int ms)
-{
+static void spin_cpu_ms(int ms) {
     long long until = thread_cpu_ns() + (long long)ms * 1000000LL;
     volatile unsigned long x = 0;
     while (thread_cpu_ns() < until)
@@ -227,8 +216,7 @@ static void spin_cpu_ms(int ms)
             x += (unsigned long)i;
 }
 
-static void *headroom_sampler(void *arg)
-{
+static void *headroom_sampler(void *arg) {
     int gen = (int)(intptr_t)arg;
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/log/headroom.log", files_dir);
@@ -273,8 +261,7 @@ static void *headroom_sampler(void *arg)
     return NULL;
 }
 
-static void stop_headroom(void)
-{
+static void stop_headroom(void) {
     int gen = __atomic_load_n(&headroom_going, __ATOMIC_ACQUIRE);
     if (!gen)
         return;
@@ -290,8 +277,7 @@ static void stop_headroom(void)
     }
 }
 
-static void run_stages(void)
-{
+static void run_stages(void) {
     remove_file("rc");
     remove_file("pids");
     const char *reason = read_args();
@@ -352,8 +338,7 @@ static void run_stages(void)
         __android_log_print(ANDROID_LOG_ERROR, TAG, "write %s/rc: %s", files_dir, strerror(errno));
 }
 
-static void *stage_thread(void *unused)
-{
+static void *stage_thread(void *unused) {
     (void)unused;
     run_stages();
     pthread_mutex_lock(&run_lock);
@@ -364,8 +349,7 @@ static void *stage_thread(void *unused)
     return NULL;
 }
 
-static const char *find_paths(struct android_app *app)
-{
+static const char *find_paths(struct android_app *app) {
     Dl_info info;
     char lib[PATH_MAX];
     if (!app->activity->internalDataPath)
@@ -381,8 +365,7 @@ static const char *find_paths(struct android_app *app)
     return NULL;
 }
 
-static void on_app_cmd(struct android_app *app, int32_t cmd)
-{
+static void on_app_cmd(struct android_app *app, int32_t cmd) {
     int *resumed = app->userData;
     if (cmd != APP_CMD_RESUME || *resumed)
         return;
@@ -417,8 +400,7 @@ static void on_app_cmd(struct android_app *app, int32_t cmd)
     pthread_mutex_unlock(&run_lock);
 }
 
-void android_main(struct android_app *app)
-{
+void android_main(struct android_app *app) {
     int resumed = 0;
     app->userData = &resumed;
     app->onAppCmd = on_app_cmd;

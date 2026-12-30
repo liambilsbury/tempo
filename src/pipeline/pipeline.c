@@ -3,270 +3,29 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <stdint.h>
-#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/syscall.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "ImageStreamIO.h"
 #include "ImageStruct.h"
+#include "deadline_margin.h"
+#include "detector.h"
 #include "frame.h"
+#include "options.h"
+#include "quality.h"
 #include "reconstruct.h"
-#include "reserve.h"
+#include "scheduling.h"
+#include "stream.h"
 
 #ifndef telemetry_frame_written
 #define telemetry_frame_written() ((void)0)
 #endif
 
-struct sched_attr_ {
-    uint32_t size, sched_policy;
-    uint64_t sched_flags;
-    int32_t sched_nice;
-    uint32_t sched_priority;
-    uint64_t sched_runtime, sched_deadline, sched_period;
-};
-
-static int sched_setattr_(pid_t pid, struct sched_attr_ *a, unsigned int flags)
-{
-    return (int)syscall(__NR_sched_setattr, pid, a, flags);
-}
-
-
-struct opt {
-    const char *stage;
-    const char *tag;
-    const char *out;
-    long slopes, acts;
-    long period_ns;
-    long frames;
-    int cpu;
-    const char *policy;
-    int prio;
-    long runtime_ns;
-    const char *reconstruct;
-    long modes;
-    int tier;
-    double alpha;
-    long stim;
-    const char *imprecise;
-    long block;
-    long block_ns;
-    long gap_threshold_ns;
-    long reserve_ns;
-    int curve;
-    const char *trigger;
-    const char *irq_dev;
-};
-
-static void die(const char *what)
-{
-    fprintf(stderr, "pipeline: %s: %s\n", what, strerror(errno));
-    exit(2);
-}
-
-
-static void apply_sched(const struct opt *o)
-{
-    if (o->cpu >= 0) {
-        cpu_set_t set;
-        CPU_ZERO(&set);
-        CPU_SET(o->cpu, &set);
-        if (sched_setaffinity(0, sizeof(set), &set) != 0)
-            die("sched_setaffinity");
-    }
-
-    if (strcmp(o->policy, "fifo") == 0) {
-        struct sched_param p = {.sched_priority = o->prio};
-        if (sched_setscheduler(0, SCHED_FIFO, &p) != 0)
-            die("sched_setscheduler(SCHED_FIFO)");
-    } else if (strcmp(o->policy, "deadline") == 0) {
-        struct sched_attr_ a;
-        memset(&a, 0, sizeof(a));
-        a.size = sizeof(a);
-        a.sched_policy = 6;
-        a.sched_runtime = o->runtime_ns ? (uint64_t)o->runtime_ns : (uint64_t)o->period_ns / 2;
-        a.sched_deadline = (uint64_t)o->period_ns;
-        a.sched_period = (uint64_t)o->period_ns;
-        if (sched_setattr_(0, &a, 0) != 0)
-            die("sched_setattr(SCHED_DEADLINE)");
-    } else if (strcmp(o->policy, "other") != 0) {
-        fprintf(stderr, "pipeline: unknown --sched '%s'\n", o->policy);
-        exit(2);
-    }
-
-    if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
-        fprintf(stderr, "pipeline: mlockall failed (%s)\n",
-                strerror(errno));
-
-    printf("OBS policy=%s\nOBS prio=%d\nOBS cpu=%d\nOBS period_ns=%ld\n",
-           o->policy, o->prio, o->cpu, o->period_ns);
-    fflush(stdout);
-}
-
-
-static void stream_name(char *dst, size_t n, const char *tag, const char *which)
-{
-    snprintf(dst, n, "tempo_%s_%s", tag, which);
-}
-
-static void create_stream(IMAGE *im, const struct opt *o, const char *which, long payload)
-{
-    char name[128];
-    uint32_t size[1];
-    stream_name(name, sizeof(name), o->tag, which);
-    size[0] = (uint32_t)(HDR_FLOATS + payload);
-    if (ImageStreamIO_createIm(im, name, 1, size, _DATATYPE_FLOAT, 1, 10, 0) != IMAGESTREAMIO_SUCCESS) {
-        fprintf(stderr, "pipeline: create %s failed\n", name);
-        exit(2);
-    }
-    printf("OBS created=%s\n", name);
-    fflush(stdout);
-}
-
-static void open_stream(IMAGE *im, const struct opt *o, const char *which, long expect)
-{
-    char name[128], path[512];
-    stream_name(name, sizeof(name), o->tag, which);
-    if (ImageStreamIO_filename(path, sizeof(path), name) != IMAGESTREAMIO_SUCCESS) {
-        fprintf(stderr, "pipeline: no path for %s\n", name);
-        exit(2);
-    }
-
-    int ok = 0;
-    for (int i = 0; i < 500; i++) {
-        struct stat st;
-        if (stat(path, &st) == 0 && st.st_size > (off_t)sizeof(IMAGE_METADATA)) {
-            char ver[32] = {0};
-            FILE *vf = fopen(path, "rb");
-            if (vf) {
-                size_t got = fread(ver, 1, sizeof(ver) - 1, vf);
-                fclose(vf);
-                if (got == sizeof(ver) - 1 && ver[0] != '\0') {
-                    ok = 1;
-                    break;
-                }
-            }
-        }
-        usleep(20000);
-    }
-    if (!ok) {
-        fprintf(stderr, "pipeline: %s (%s) absent\n", name, path);
-        exit(2);
-    }
-    int opened = 0;
-    for (int i = 0; i < 25; i++) {
-        if (ImageStreamIO_openIm(im, name) == IMAGESTREAMIO_SUCCESS && im->md
-            && im->md->nelement) {
-            opened = 1;
-            break;
-        }
-        usleep(20000);
-    }
-    if (!opened) {
-        fprintf(stderr, "pipeline: open %s failed\n", name);
-        exit(2);
-    }
-
-    uint64_t want = (uint64_t)(HDR_FLOATS + expect);
-    if (im->md->nelement != want) {
-        fprintf(stderr,
-                "pipeline: %s nelement %llu != %llu\n",
-                name, (unsigned long long)im->md->nelement, (unsigned long long)want);
-        exit(2);
-    }
-    if (im->md->datatype != _DATATYPE_FLOAT) {
-        fprintf(stderr, "pipeline: %s datatype %d != FLOAT\n",
-                name, (int)im->md->datatype);
-        exit(2);
-    }
-    printf("OBS opened=%s\nOBS %s_nelement=%llu\n",
-           name, which, (unsigned long long)im->md->nelement);
-    fflush(stdout);
-}
-
-static void publish(IMAGE *im)
-{
-    ImageStreamIO_UpdateIm(im);
-}
-
-
-static void ready_path(char *dst, size_t n, const struct opt *o, const char *stage)
-{
-    char sample[512];
-    ImageStreamIO_filename(sample, sizeof(sample), "x");
-    char *slash = strrchr(sample, '/');
-    if (slash) *slash = '\0'; else strcpy(sample, "/tmp");
-    snprintf(dst, n, "%s/tempo_%s_%s.ready", sample, o->tag, stage);
-}
-
-static void mark_ready(const struct opt *o, const char *stage)
-{
-    char p[640];
-    ready_path(p, sizeof(p), o, stage);
-    FILE *fp = fopen(p, "w");
-    if (!fp) die("mark_ready");
-    fclose(fp);
-    printf("OBS ready=%s\n", stage);
-    fflush(stdout);
-}
-
-static void wait_ready(const struct opt *o, const char *const *stages, int n)
-{
-    for (int i = 0; i < n; i++) {
-        char p[640];
-        struct stat st;
-        ready_path(p, sizeof(p), o, stages[i]);
-        int ok = 0;
-        for (int t = 0; t < 1500 && !ok; t++) {
-            if (stat(p, &st) == 0) ok = 1;
-            else usleep(20000);
-        }
-        if (!ok) {
-            fprintf(stderr, "pipeline: %s not ready (%s)\n", stages[i], p);
-            exit(2);
-        }
-    }
-    printf("OBS downstream_ready=1\n");
-    fflush(stdout);
-}
-
-static void clear_ready(const struct opt *o, const char *stage)
-{
-    char p[640];
-    ready_path(p, sizeof(p), o, stage);
-    unlink(p);
-}
-
-
-#define STALL_SECONDS 5
-
-static int wait_frame(IMAGE *im, int sem, uint64_t *last, uint64_t *spurious)
-{
-    for (;;) {
-        struct timespec to;
-        clock_gettime(CLOCK_REALTIME, &to);
-        to.tv_sec += STALL_SECONDS;
-        if (ImageStreamIO_semtimedwait(im, sem, &to) != 0)
-            return -1;
-        uint64_t c = im->md->cnt0;
-        if (c != *last) {
-            uint64_t advance = c - *last;
-            *last = c;
-            return (int)(advance > INT32_MAX ? INT32_MAX : advance);
-        }
-        (*spurious)++;
-    }
-}
-
-
-static int open_irq_dev(const char *path)
-{
+static int open_irq_dev(const char *path) {
     int fd = open(path, O_RDONLY | O_NOCTTY);
     if (fd < 0)
         die("open irq-dev");
@@ -282,19 +41,18 @@ static int open_irq_dev(const char *path)
     return fd;
 }
 
-static int stage_sensor(const struct opt *o)
-{
-    IMAGE s0;
-    clear_ready(o, "compute");
-    clear_ready(o, "actuator");
-    clear_ready(o, "telemetry");
-    create_stream(&s0, o, STREAM_S0, o->slopes);
-    apply_sched(o);
+static int stage_sensor(const struct options *options) {
+    IMAGE sensor_stream;
+    clear_ready(options, "compute");
+    clear_ready(options, "actuator");
+    clear_ready(options, "telemetry");
+    create_stream(&sensor_stream, options, STREAM_SENSOR, options->slopes);
+    apply_sched(options);
 
     static const char *const consumers[] = {"compute", "actuator", "telemetry"};
-    wait_ready(o, consumers, 3);
+    wait_ready(options, consumers, 3);
 
-    int irq_fd = !strcmp(o->trigger, "irq") ? open_irq_dev(o->irq_dev) : -1;
+    int irq_fd = !strcmp(options->trigger, "irq") ? open_irq_dev(options->irq_dev) : -1;
 
     {
         struct timespec m0, rt, m1;
@@ -311,10 +69,10 @@ static int stage_sensor(const struct opt *o)
 
     struct timespec next;
     clock_gettime(CLOCK_MONOTONIC, &next);
-    next.tv_nsec += o->period_ns;
+    next.tv_nsec += options->period_ns;
     while (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
 
-    for (long f = 0; f < o->frames; f++) {
+    for (long f = 0; f < options->frames; f++) {
         if (irq_fd >= 0) {
             uint8_t b;
             ssize_t n;
@@ -327,238 +85,252 @@ static int stage_sensor(const struct opt *o)
                 ;
         }
 
-        struct frame_hdr h;
-        memset(&h, 0, sizeof(h));
-        h.seq = (uint64_t)f;
-        h.cpu_sensor = (uint32_t)sched_getcpu();
-        reconstruct_stimulus(s0.array.F + HDR_FLOATS, o->slopes, h.seq);
-        h.t_sensor = now_ns();
-        h.t_sensor_join = now_ns_join();
-        hdr_put(s0.array.F, &h);
-        publish(&s0);
-        ImageStreamIO_sempost(&s0, -1);
+        struct frame_hdr header;
+        memset(&header, 0, sizeof(header));
+        header.seq = (uint64_t)f;
+        header.cpu_sensor = (uint32_t)sched_getcpu();
+        reconstruct_stimulus(sensor_stream.array.F + HDR_FLOATS, options->slopes, header.seq);
+        header.t_sensor = now_ns();
+        header.t_sensor_join = now_ns_join();
+        hdr_put(sensor_stream.array.F, &header);
+        publish(&sensor_stream);
+        ImageStreamIO_sempost(&sensor_stream, -1);
 
-        next.tv_nsec += o->period_ns;
+        next.tv_nsec += options->period_ns;
         while (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
     }
-    printf("DONE frames=%ld\n", o->frames);
+    printf("DONE frames=%ld\n", options->frames);
     return 0;
 }
 
-static int stage_compute(const struct opt *o)
-{
-    IMAGE s0, s1;
-    open_stream(&s0, o, STREAM_S0, o->slopes);
-    create_stream(&s1, o, STREAM_S1, o->acts);
-    apply_sched(o);
+static long feedback_mode_limit(const struct reconstruct_budget *budget, long mode_limit, uint64_t t_compute_in) {
+    uint64_t block_ns = (budget->frame_blocks > 0 && budget->frame_ns > 0)
+        ? budget->frame_ns / (uint64_t)budget->frame_blocks : budget->first_block_ns;
+    if (block_ns == 0)
+        block_ns = budget->first_block_ns;
+    long blocks = budget->deadline_ns > t_compute_in
+        ? (long)((budget->deadline_ns - t_compute_in) / block_ns) : 0;
+    long modes = blocks * budget->block;
+    if (modes < budget->block)
+        modes = budget->block;
+    return modes < mode_limit ? modes : mode_limit;
+}
 
-    const int modal = strcmp(o->reconstruct, "modal") == 0;
-    float *mat = NULL;
-    struct reconstruct rec;
-    memset(&rec, 0, sizeof(rec));
+static void print_budget_stats(const struct reconstruct_budget *budget, long shed_frames) {
+    printf("OBS det_gap_sum_ns=%llu\nOBS det_gap_count=%ld\nOBS det_gap_max_ns=%llu\n"
+           "OBS det_observed_ns=%llu\nOBS det_blocks=%ld\nOBS det_stopped_frames=%ld\n"
+           "OBS det_shed_frames=%ld\n",
+           (unsigned long long)budget->gap_sum, budget->gap_count, (unsigned long long)budget->gap_max,
+           (unsigned long long)budget->observed_ns, budget->blocks, budget->stopped_frames,
+           shed_frames);
+}
 
-    struct reconstruct_budget bud;
-    memset(&bud, 0, sizeof(bud));
-    const int watching = strcmp(o->imprecise, "off") != 0;
-    const int feedback = strcmp(o->imprecise, "feedback") == 0;
+static void print_margin_stats(const struct margin_samples *samples, uint64_t fixed_margin_ns) {
+    printf("OBS det_rs_accepted=%ld\nOBS det_rs_rejected=%ld\nOBS det_rs_held=%ld\n"
+           "OBS det_rs_frames_learned=%ld\nOBS det_rs_frames_floor=%ld\n"
+           "OBS det_rs_reserve_final_ns=%llu\nOBS det_rs_reserve_max_ns=%llu\n",
+           samples->accepted, samples->rejected, margin_sample_count(samples),
+           samples->frames_measured_margin, samples->frames_fixed_margin,
+           (unsigned long long)measured_margin_ns(samples, fixed_margin_ns),
+           (unsigned long long)samples->margin_max_ns);
+}
+
+static int stage_compute(const struct options *options) {
+    IMAGE sensor_stream, compute_stream;
+    open_stream(&sensor_stream, options, STREAM_SENSOR, options->slopes);
+    create_stream(&compute_stream, options, STREAM_COMPUTE, options->acts);
+    apply_sched(options);
+
+    const int modal = strcmp(options->reconstruct, "modal") == 0;
+    float *dense_matrix = NULL;
+    struct reconstruct reconstruct;
+    memset(&reconstruct, 0, sizeof(reconstruct));
+
+    struct reconstruct_budget budget;
+    memset(&budget, 0, sizeof(budget));
+    const int measure_blocks = strcmp(options->imprecise, "off") != 0;
+    const int limit_modes_from_last_frame = strcmp(options->imprecise, "feedback") == 0;
     long shed_frames = 0;
-    const int learned = strcmp(o->imprecise, "enforce-rs") == 0;
-    static struct rs rs;
-    IMAGE s2;
-    rs_init(&rs);
-    bud.enforce = strcmp(o->imprecise, "enforce") == 0 || learned;
-    bud.block = o->block;
-    bud.first_block_ns = (uint64_t)o->block_ns;
-    bud.threshold_ns = (uint64_t)o->gap_threshold_ns;
-    const long reserve = o->reserve_ns > 0 ? o->reserve_ns : o->period_ns / 10;
+    const int use_measured_margin = strcmp(options->imprecise, "enforce-rs") == 0;
+    static struct margin_samples margin_samples;
+    IMAGE actuator_stream;
+    margin_samples_init(&margin_samples);
+    budget.enforce = strcmp(options->imprecise, "enforce") == 0 || use_measured_margin;
+    budget.block = options->block;
+    budget.first_block_ns = (uint64_t)options->block_ns;
+    budget.threshold_ns = (uint64_t)options->gap_threshold_ns;
+    const uint64_t fixed_margin_ns = (uint64_t)(options->reserve_ns > 0 ? options->reserve_ns : options->period_ns / 10);
 
     if (modal) {
-        if (reconstruct_init(&rec, o->slopes, o->acts, o->modes, o->alpha) != 0)
+        if (reconstruct_init(&reconstruct, options->slopes, options->acts, options->modes, options->alpha) != 0)
             die("reconstruct_init");
         printf("OBS recon=modal\nOBS modes=%ld\nOBS tier=%d\nOBS tier_modes=%ld\n"
                "OBS alpha=%.3f\nOBS macs=%ld\nOBS imprecise=%s\nOBS block=%ld\n"
-               "OBS block_ns=%ld\nOBS gap_threshold_ns=%ld\nOBS reserve_ns=%ld\n",
-               rec.modes, o->tier, reconstruct_tier_modes(&rec, o->tier), o->alpha,
-               reconstruct_tier_macs(&rec, o->tier), o->imprecise, o->block, o->block_ns,
-               o->gap_threshold_ns, reserve);
+               "OBS block_ns=%ld\nOBS gap_threshold_ns=%ld\nOBS reserve_ns=%llu\n",
+               reconstruct.modes, options->tier, reconstruct_tier_modes(&reconstruct, options->tier), options->alpha,
+               reconstruct_tier_macs(&reconstruct, options->tier), options->imprecise, options->block, options->block_ns,
+               options->gap_threshold_ns, (unsigned long long)fixed_margin_ns);
     } else {
-        mat = aligned_alloc(64, (size_t)o->acts * (size_t)o->slopes * sizeof(float));
-        if (!mat) die("aligned_alloc");
-        for (long i = 0; i < o->acts * o->slopes; i++)
-            mat[i] = (float)(i % 97) * 1e-4f;
-        printf("OBS recon=dense\nOBS macs=%ld\n", o->acts * o->slopes);
+        dense_matrix = aligned_alloc(64, (size_t)options->acts * (size_t)options->slopes * sizeof(float));
+        if (!dense_matrix) die("aligned_alloc");
+        for (long i = 0; i < options->acts * options->slopes; i++)
+            dense_matrix[i] = (float)(i % 97) * 1e-4f;
+        printf("OBS recon=dense\nOBS macs=%ld\n", options->acts * options->slopes);
     }
     fflush(stdout);
 
-    int sem = ImageStreamIO_getsemwaitindex(&s0, 0);
-    ImageStreamIO_semflush(&s0, sem);
-    if (learned)
-        open_stream(&s2, o, STREAM_S2, 1);
-    mark_ready(o, "compute");
+    int sem = ImageStreamIO_getsemwaitindex(&sensor_stream, 0);
+    ImageStreamIO_semflush(&sensor_stream, sem);
+    if (use_measured_margin)
+        open_stream(&actuator_stream, options, STREAM_ACTUATOR, 1);
+    mark_ready(options, "compute");
 
-    uint64_t last = s0.md->cnt0, spurious = 0, dropped = 0;
+    uint64_t last_count = sensor_stream.md->cnt0, spurious = 0, dropped = 0;
     long seen = 0;
     for (;;) {
-        int adv = wait_frame(&s0, sem, &last, &spurious);
-        if (adv < 0) {
+        int frames_advanced = wait_frame(&sensor_stream, sem, &last_count, &spurious);
+        if (frames_advanced < 0) {
             fprintf(stderr, "pipeline: compute stalled %ld/%ld\n",
-                    seen, o->frames);
+                    seen, options->frames);
             break;
         }
-        dropped += (uint64_t)(adv - 1);
+        dropped += (uint64_t)(frames_advanced - 1);
         seen++;
         uint64_t t_in = now_ns();
 
-        struct frame_hdr h;
-        hdr_get(s0.array.F, &h);
-        h.t_compute_in = t_in;
-        h.cpu_compute = (uint32_t)sched_getcpu();
+        struct frame_hdr header;
+        hdr_get(sensor_stream.array.F, &header);
+        header.t_compute_in = t_in;
+        header.cpu_compute = (uint32_t)sched_getcpu();
 
-        const float *slopes = s0.array.F + HDR_FLOATS;
-        float *cmd = s1.array.F + HDR_FLOATS;
+        const float *slopes = sensor_stream.array.F + HDR_FLOATS;
+        float *cmd = compute_stream.array.F + HDR_FLOATS;
         if (modal) {
-            bud.deadline_ns = h.t_sensor + (uint64_t)o->period_ns - frame_reserve(learned ? &rs : NULL, learned, (uint64_t)reserve);
-            if (learned) {
-                uint64_t lr = frame_reserve(&rs, 1, (uint64_t)reserve);
-                if (lr > (uint64_t)reserve) rs.frames_learned++; else rs.frames_floor++;
-                if (lr > rs.reserve_max) rs.reserve_max = lr;
+            const uint64_t margin_ns = deadline_margin_ns(&margin_samples, use_measured_margin, fixed_margin_ns);
+            budget.deadline_ns = header.t_sensor + (uint64_t)options->period_ns - margin_ns;
+            if (use_measured_margin) {
+                if (margin_ns > fixed_margin_ns)
+                    margin_samples.frames_measured_margin++;
+                else
+                    margin_samples.frames_fixed_margin++;
+                if (margin_ns > margin_samples.margin_max_ns)
+                    margin_samples.margin_max_ns = margin_ns;
             }
 
-            long m_max = reconstruct_tier_modes(&rec, o->tier);
+            long mode_limit = reconstruct_tier_modes(&reconstruct, options->tier);
 
-            if (feedback) {
-                uint64_t ref = (bud.frame_blocks > 0 && bud.frame_ns > 0)
-                    ? bud.frame_ns / (uint64_t)bud.frame_blocks : bud.first_block_ns;
-                if (ref == 0)
-                    ref = bud.first_block_ns;
-                long blocks = bud.deadline_ns > t_in
-                    ? (long)((bud.deadline_ns - t_in) / ref) : 0;
-                long m = blocks * o->block;
-                if (m < o->block)
-                    m = o->block;
-                if (m < m_max)
-                    m_max = m;
-                if (m_max < reconstruct_tier_modes(&rec, o->tier))
+            if (limit_modes_from_last_frame) {
+                mode_limit = feedback_mode_limit(&budget, mode_limit, t_in);
+                if (mode_limit < reconstruct_tier_modes(&reconstruct, options->tier))
                     shed_frames++;
             }
 
-            h.modes_done = (uint32_t)reconstruct_apply_blocks(
-                &rec, m_max, o->block, slopes, cmd,
-                watching ? &bud : NULL);
+            header.modes_done = (uint32_t)reconstruct_apply_blocks(
+                &reconstruct, mode_limit, options->block, slopes, cmd,
+                measure_blocks ? &budget : NULL);
         } else {
-            for (long a = 0; a < o->acts; a++) {
-                const float *row = mat + a * o->slopes;
+            for (long a = 0; a < options->acts; a++) {
+                const float *row = dense_matrix + a * options->slopes;
                 float acc = 0.0f;
-                for (long s = 0; s < o->slopes; s++)
+                for (long s = 0; s < options->slopes; s++)
                     acc += row[s] * slopes[s];
                 cmd[a] = acc;
             }
         }
 
-        h.t_compute_out = now_ns();
-        hdr_put(s1.array.F, &h);
-        publish(&s1);
-        ImageStreamIO_sempost(&s1, -1);
-        if (learned) {
-            struct frame_hdr a;
-            rs_note_out(&rs, h.seq, h.t_compute_out);
-            hdr_get(s2.array.F, &a);
-            rs_sample(&rs, a.seq, a.t_actuator, (uint64_t)o->period_ns);
+        header.t_compute_out = now_ns();
+        hdr_put(compute_stream.array.F, &header);
+        publish(&compute_stream);
+        ImageStreamIO_sempost(&compute_stream, -1);
+        if (use_measured_margin) {
+            struct frame_hdr actuator_header;
+            record_compute_out(&margin_samples, header.seq, header.t_compute_out);
+            hdr_get(actuator_stream.array.F, &actuator_header);
+            add_margin_sample(&margin_samples, actuator_header.seq, actuator_header.t_actuator,
+                              (uint64_t)options->period_ns);
         }
-        if (h.seq + 1 >= (uint64_t)o->frames)
+        if (header.seq + 1 >= (uint64_t)options->frames)
             break;
     }
-    if (modal && watching)
-        printf("OBS det_gap_sum_ns=%llu\nOBS det_gap_count=%ld\nOBS det_gap_max_ns=%llu\n"
-               "OBS det_observed_ns=%llu\nOBS det_blocks=%ld\nOBS det_stopped_frames=%ld\n"
-               "OBS det_shed_frames=%ld\n",
-               (unsigned long long)bud.gap_sum, bud.gap_n, (unsigned long long)bud.gap_max,
-               (unsigned long long)bud.observed_ns, bud.blocks, bud.stopped_frames,
-               shed_frames);
-    if (modal && learned)
-        printf("OBS det_rs_accepted=%ld\nOBS det_rs_rejected=%ld\nOBS det_rs_held=%ld\n"
-               "OBS det_rs_frames_learned=%ld\nOBS det_rs_frames_floor=%ld\n"
-               "OBS det_rs_reserve_final_ns=%llu\nOBS det_rs_reserve_max_ns=%llu\n",
-               rs.accepted, rs.rejected, rs_held(&rs), rs.frames_learned, rs.frames_floor,
-               (unsigned long long)rs_reserve(&rs, (uint64_t)reserve),
-               (unsigned long long)rs.reserve_max);
+    if (modal && measure_blocks)
+        print_budget_stats(&budget, shed_frames);
+    if (modal && use_measured_margin)
+        print_margin_stats(&margin_samples, fixed_margin_ns);
     printf("OBS spurious_wakes=%llu\nOBS dropped=%llu\nOBS seen=%ld\nDONE frames=%ld\n",
-           (unsigned long long)spurious, (unsigned long long)dropped, seen, o->frames);
+           (unsigned long long)spurious, (unsigned long long)dropped, seen, options->frames);
     if (modal)
-        reconstruct_free(&rec);
-    free(mat);
+        reconstruct_free(&reconstruct);
+    free(dense_matrix);
     return 0;
 }
 
-static int stage_actuator(const struct opt *o)
-{
-    IMAGE s1, s2;
-    open_stream(&s1, o, STREAM_S1, o->acts);
-    create_stream(&s2, o, STREAM_S2, 1);
-    apply_sched(o);
+static int stage_actuator(const struct options *options) {
+    IMAGE compute_stream, actuator_stream;
+    open_stream(&compute_stream, options, STREAM_COMPUTE, options->acts);
+    create_stream(&actuator_stream, options, STREAM_ACTUATOR, 1);
+    apply_sched(options);
 
-    int sem = ImageStreamIO_getsemwaitindex(&s1, 0);
-    ImageStreamIO_semflush(&s1, sem);
-    mark_ready(o, "actuator");
+    int sem = ImageStreamIO_getsemwaitindex(&compute_stream, 0);
+    ImageStreamIO_semflush(&compute_stream, sem);
+    mark_ready(options, "actuator");
 
-    uint64_t last = s1.md->cnt0, spurious = 0, dropped = 0;
+    uint64_t last_count = compute_stream.md->cnt0, spurious = 0, dropped = 0;
     long seen = 0;
     for (;;) {
-        int adv = wait_frame(&s1, sem, &last, &spurious);
-        if (adv < 0) {
+        int frames_advanced = wait_frame(&compute_stream, sem, &last_count, &spurious);
+        if (frames_advanced < 0) {
             fprintf(stderr, "pipeline: actuator stalled %ld/%ld\n",
-                    seen, o->frames);
+                    seen, options->frames);
             break;
         }
-        dropped += (uint64_t)(adv - 1);
+        dropped += (uint64_t)(frames_advanced - 1);
         seen++;
 
-        struct frame_hdr h;
-        hdr_get(s1.array.F, &h);
-        h.cpu_actuator = (uint32_t)sched_getcpu();
-        h.t_actuator = now_ns();
-        h.t_actuator_join = now_ns_join();
+        struct frame_hdr header;
+        hdr_get(compute_stream.array.F, &header);
+        header.cpu_actuator = (uint32_t)sched_getcpu();
+        header.t_actuator = now_ns();
+        header.t_actuator_join = now_ns_join();
 
-        hdr_put(s2.array.F, &h);
-        publish(&s2);
-        ImageStreamIO_sempost(&s2, -1);
-        if (h.seq + 1 >= (uint64_t)o->frames)
+        hdr_put(actuator_stream.array.F, &header);
+        publish(&actuator_stream);
+        ImageStreamIO_sempost(&actuator_stream, -1);
+        if (header.seq + 1 >= (uint64_t)options->frames)
             break;
     }
     printf("OBS spurious_wakes=%llu\nOBS dropped=%llu\nOBS seen=%ld\nDONE frames=%ld\n",
-           (unsigned long long)spurious, (unsigned long long)dropped, seen, o->frames);
+           (unsigned long long)spurious, (unsigned long long)dropped, seen, options->frames);
     return 0;
 }
 
-static int stage_telemetry(const struct opt *o)
-{
-    IMAGE s2;
-    open_stream(&s2, o, STREAM_S2, 1);
-    apply_sched(o);
+static int stage_telemetry(const struct options *options) {
+    IMAGE actuator_stream;
+    open_stream(&actuator_stream, options, STREAM_ACTUATOR, 1);
+    apply_sched(options);
 
-    FILE *fp = fopen(o->out, "wb");
+    FILE *fp = fopen(options->out, "wb");
     if (!fp) die("fopen telemetry");
 
-    int sem = ImageStreamIO_getsemwaitindex(&s2, 0);
-    ImageStreamIO_semflush(&s2, sem);
-    mark_ready(o, "telemetry");
+    int sem = ImageStreamIO_getsemwaitindex(&actuator_stream, 0);
+    ImageStreamIO_semflush(&actuator_stream, sem);
+    mark_ready(options, "telemetry");
 
     long got = 0;
-    uint64_t last = s2.md->cnt0, spurious = 0, dropped = 0;
+    uint64_t last_count = actuator_stream.md->cnt0, spurious = 0, dropped = 0;
     for (;;) {
-        int adv = wait_frame(&s2, sem, &last, &spurious);
-        if (adv < 0) {
+        int frames_advanced = wait_frame(&actuator_stream, sem, &last_count, &spurious);
+        if (frames_advanced < 0) {
             fprintf(stderr, "pipeline: telemetry stalled %ld/%ld\n",
-                    got, o->frames);
+                    got, options->frames);
             break;
         }
-        dropped += (uint64_t)(adv - 1);
-        struct frame_hdr h;
-        hdr_get(s2.array.F, &h);
-        if (fwrite(&h, sizeof(h), 1, fp) != 1) die("fwrite telemetry");
+        dropped += (uint64_t)(frames_advanced - 1);
+        struct frame_hdr header;
+        hdr_get(actuator_stream.array.F, &header);
+        if (fwrite(&header, sizeof(header), 1, fp) != 1) die("fwrite telemetry");
         telemetry_frame_written();
         got++;
-        if (h.seq + 1 >= (uint64_t)o->frames)
+        if (header.seq + 1 >= (uint64_t)options->frames)
             break;
     }
     fclose(fp);
@@ -567,274 +339,19 @@ static int stage_telemetry(const struct opt *o)
     return 0;
 }
 
-
-static long read_steal(void)
-{
-    FILE *f = fopen("/proc/stat", "r");
-    if (!f)
-        return -1;
-    char buf[512];
-    long v = -1;
-    if (fgets(buf, sizeof(buf), f)) {
-        long u, ni, sy, id, io, irq, sirq, st;
-        if (sscanf(buf, "cpu %ld %ld %ld %ld %ld %ld %ld %ld",
-                   &u, &ni, &sy, &id, &io, &irq, &sirq, &st) == 8)
-            v = st;
-    }
-    fclose(f);
-    return v;
-}
-
-static int cmp_u64(const void *a, const void *b)
-{
-    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
-    return x < y ? -1 : x > y;
-}
-
-static int stage_detector(const struct opt *o)
-{
-    apply_sched(o);
-    long steal0 = read_steal();
-
-    long n = o->frames;
-    uint64_t *late = malloc((size_t)n * sizeof(*late));
-    if (!late) die("malloc detector");
-
-    struct timespec next;
-    clock_gettime(CLOCK_MONOTONIC, &next);
-    uint64_t total_late = 0, worst = 0;
-    for (long i = 0; i < n; i++) {
-        next.tv_nsec += o->period_ns;
-        while (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
-            ;
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        uint64_t want = (uint64_t)next.tv_sec * 1000000000ull + (uint64_t)next.tv_nsec;
-        uint64_t got = (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
-        uint64_t d = got > want ? got - want : 0;
-        late[i] = d;
-        total_late += d;
-        if (d > worst) worst = d;
-    }
-
-    qsort(late, (size_t)n, sizeof(*late), cmp_u64);
-    long steal1 = read_steal();
-    printf("OBS det_samples=%ld\n", n);
-    printf("OBS det_p50_ns=%llu\nOBS det_p99_ns=%llu\nOBS det_p999_ns=%llu\nOBS det_max_ns=%llu\n",
-           (unsigned long long)late[n / 2],
-           (unsigned long long)late[(long)(n * 0.99)],
-           (unsigned long long)late[(long)(n * 0.999)],
-           (unsigned long long)worst);
-    printf("OBS det_sum_late_ns=%llu\n", (unsigned long long)total_late);
-    printf("OBS det_steal_ticks=%ld\n", steal1 >= 0 && steal0 >= 0 ? steal1 - steal0 : -1);
-    printf("OBS det_window_ns=%llu\n", (unsigned long long)((uint64_t)n * (uint64_t)o->period_ns));
-    printf("DONE frames=%ld\n", n);
-    free(late);
-    return 0;
-}
-
-static int stage_quality(const struct opt *o)
-{
-    struct reconstruct rec;
-    memset(&rec, 0, sizeof(rec));
-    if (reconstruct_init(&rec, o->slopes, o->acts, o->modes, o->alpha) != 0)
-        die("reconstruct_init");
-
-    float *x = aligned_alloc(64, ((size_t)o->slopes * sizeof(float) + 63) / 64 * 64);
-    float *ref = aligned_alloc(64, ((size_t)o->acts * sizeof(float) + 63) / 64 * 64);
-    float *got = aligned_alloc(64, ((size_t)o->acts * sizeof(float) + 63) / 64 * 64);
-    long reps = o->frames;
-    uint64_t *ns = malloc((size_t)reps * sizeof(*ns));
-    if (!x || !ref || !got || !ns)
-        die("aligned_alloc quality");
-
-    printf("OBS quality_slopes=%ld\nOBS quality_acts=%ld\nOBS quality_modes=%ld\n"
-           "OBS quality_alpha=%.6f\nOBS quality_reps=%ld\nOBS quality_stim=%ld\n"
-           "OBS quality_dense_macs=%ld\n",
-           o->slopes, o->acts, rec.modes, o->alpha, reps, o->stim,
-           o->acts * o->slopes);
-
-    {
-        const long n = 200000;
-        uint64_t sink = 0;
-        uint64_t a = now_ns();
-        for (long i = 0; i < n; i++)
-            sink += now_ns();
-        uint64_t b = now_ns();
-        double raw = (double)(b - a) / (double)n;
-
-        a = now_ns();
-        for (long i = 0; i < n; i++)
-            sink += now_ns_join();
-        b = now_ns();
-        double join = (double)(b - a) / (double)n;
-
-        printf("OBS clock_raw_ns=%.2f\nOBS clock_join_ns=%.2f\nOBS clock_read_ns=%.2f\n"
-               "OBS clock_reads=%ld\nOBS clock_sink=%llu\n",
-               raw, join, raw, n, (unsigned long long)(sink & 1));
-        fflush(stdout);
-    }
-
-    double t0_median = 0.0;
-    for (int tier = 0; tier < RECONSTRUCT_TIERS; tier++) {
-        reconstruct_stimulus(x, o->slopes, 0);
-        for (long i = 0; i < reps; i++) {
-            uint64_t a = now_ns();
-            reconstruct_apply(&rec, tier, o->block, x, got);
-            ns[i] = now_ns() - a;
-        }
-        qsort(ns, (size_t)reps, sizeof(*ns), cmp_u64);
-        double median = (double)ns[reps / 2];
-        if (tier == 0)
-            t0_median = median;
-
-        double relerr = reconstruct_tier_relerr(&rec, tier, o->stim, o->block, x, ref, got);
-
-        printf("OBS tier%d_modes=%ld tier%d_macs=%ld tier%d_min_ns=%llu tier%d_p50_ns=%llu "
-               "tier%d_p99_ns=%llu tier%d_cost_ratio=%.4f tier%d_relerr=%.6f\n",
-               tier, reconstruct_tier_modes(&rec, tier),
-               tier, reconstruct_tier_macs(&rec, tier),
-               tier, (unsigned long long)ns[0],
-               tier, (unsigned long long)ns[reps / 2],
-               tier, (unsigned long long)ns[(long)(reps * 0.99)],
-               tier, t0_median > 0.0 ? median / t0_median : 0.0,
-               tier, relerr);
-        fflush(stdout);
-    }
-
-    if (o->curve) {
-        float *prefix = malloc((size_t)rec.modes * (size_t)o->acts * sizeof(float));
-        double *num = malloc((size_t)(rec.modes + 1) * sizeof(double));
-        double *curve = malloc((size_t)(rec.modes + 1) * sizeof(double));
-        if (!prefix || !num || !curve)
-            die("malloc curve");
-        reconstruct_relerr_curve(&rec, o->stim, x, prefix, num, curve);
-        for (long m = 0; m <= rec.modes; m++)
-            printf("CURVE %ld %.9f\n", m, curve[m]);
-        free(curve); free(num); free(prefix);
-    }
-
-    printf("DONE frames=%ld\n", reps);
-    free(ns); free(got); free(ref); free(x);
-    reconstruct_free(&rec);
-    return 0;
-}
-
-
-static void usage(void)
-{
-    fprintf(stderr,
-            "usage: pipeline --stage sensor|compute|actuator|telemetry|detector|quality --tag ID\n"
-            "                [--slopes N] [--acts N] [--period-ns N] [--frames N]\n"
-            "                [--cpu N] [--sched other|fifo|deadline] [--prio N]\n"
-            "                [--runtime-ns N] [--out PATH]\n"
-            "                [--reconstruct dense|modal] [--modes N] [--tier N] [--alpha F]\n"
-            "                [--stim N] [--imprecise off|observe|enforce|feedback|enforce-rs] [--block N]\n"
-            "                [--block-ns N] [--gap-threshold-ns N] [--reserve-ns N]\n"
-            "                [--curve] [--trigger timer|irq] [--irq-dev PATH]\n");
-    exit(2);
-}
-
-int main(int argc, char **argv)
-{
-    struct opt o = {
-        .stage = NULL, .tag = NULL, .out = "telemetry.bin",
-        .slopes = 1600, .acts = 400,
-        .period_ns = 1000000, .frames = 10000,
-        .cpu = -1, .policy = "other", .prio = 80, .runtime_ns = 0,
-        .reconstruct = "dense", .modes = 0, .tier = 0, .alpha = RECONSTRUCT_ALPHA_DEFAULT,
-        .stim = RECONSTRUCT_STIM_PERIOD,
-        .imprecise = "off", .block = 16, .block_ns = 0, .gap_threshold_ns = 2000, .reserve_ns = 0,
-        .curve = 0,
-        .trigger = "timer", .irq_dev = NULL,
-    };
-
-    for (int i = 1; i < argc; i++) {
-        const char *a = argv[i];
-        const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
-#define NEED() do { if (!v) usage(); i++; } while (0)
-        if (!strcmp(a, "--stage")) { NEED(); o.stage = v; }
-        else if (!strcmp(a, "--tag")) { NEED(); o.tag = v; }
-        else if (!strcmp(a, "--out")) { NEED(); o.out = v; }
-        else if (!strcmp(a, "--slopes")) { NEED(); o.slopes = atol(v); }
-        else if (!strcmp(a, "--acts")) { NEED(); o.acts = atol(v); }
-        else if (!strcmp(a, "--period-ns")) { NEED(); o.period_ns = atol(v); }
-        else if (!strcmp(a, "--frames")) { NEED(); o.frames = atol(v); }
-        else if (!strcmp(a, "--cpu")) { NEED(); o.cpu = atoi(v); }
-        else if (!strcmp(a, "--sched")) { NEED(); o.policy = v; }
-        else if (!strcmp(a, "--prio")) { NEED(); o.prio = atoi(v); }
-        else if (!strcmp(a, "--runtime-ns")) { NEED(); o.runtime_ns = atol(v); }
-        else if (!strcmp(a, "--reconstruct")) { NEED(); o.reconstruct = v; }
-        else if (!strcmp(a, "--modes")) { NEED(); o.modes = atol(v); }
-        else if (!strcmp(a, "--tier")) { NEED(); o.tier = atoi(v); }
-        else if (!strcmp(a, "--alpha")) { NEED(); o.alpha = atof(v); }
-        else if (!strcmp(a, "--stim")) { NEED(); o.stim = atol(v); }
-        else if (!strcmp(a, "--imprecise")) { NEED(); o.imprecise = v; }
-        else if (!strcmp(a, "--block")) { NEED(); o.block = atol(v); }
-        else if (!strcmp(a, "--block-ns")) { NEED(); o.block_ns = atol(v); }
-        else if (!strcmp(a, "--gap-threshold-ns")) { NEED(); o.gap_threshold_ns = atol(v); }
-        else if (!strcmp(a, "--reserve-ns")) { NEED(); o.reserve_ns = atol(v); }
-        else if (!strcmp(a, "--curve")) { o.curve = 1; }
-        else if (!strcmp(a, "--trigger")) { NEED(); o.trigger = v; }
-        else if (!strcmp(a, "--irq-dev")) { NEED(); o.irq_dev = v; }
-        else usage();
-#undef NEED
-    }
-    if (!o.stage || !o.tag) usage();
-    if (o.slopes <= 0 || o.acts <= 0 || o.period_ns <= 0 || o.frames <= 0) usage();
-    if (strcmp(o.reconstruct, "dense") && strcmp(o.reconstruct, "modal")) {
-        fprintf(stderr, "pipeline: unknown --reconstruct '%s'\n", o.reconstruct);
-        exit(2);
-    }
-    if (o.tier < 0 || o.tier >= RECONSTRUCT_TIERS) {
-        fprintf(stderr, "pipeline: --tier %d outside 0..%d\n", o.tier, RECONSTRUCT_TIERS - 1);
-        exit(2);
-    }
-    if (o.alpha <= 0.0) {
-        fprintf(stderr, "pipeline: --alpha %g <= 0\n", o.alpha);
-        exit(2);
-    }
-    if (o.stim <= 0) {
-        fprintf(stderr, "pipeline: --stim %ld <= 0\n", o.stim);
-        exit(2);
-    }
-    if (strcmp(o.imprecise, "off") && strcmp(o.imprecise, "observe") && strcmp(o.imprecise, "enforce")
-        && strcmp(o.imprecise, "feedback") && strcmp(o.imprecise, "enforce-rs")) {
-        fprintf(stderr, "pipeline: unknown --imprecise '%s'\n", o.imprecise);
-        exit(2);
-    }
-    if (o.block < 1) {
-        fprintf(stderr, "pipeline: --block %ld < 1\n", o.block);
-        exit(2);
-    }
-    if (strcmp(o.imprecise, "off") && o.block_ns <= 0) {
-        fprintf(stderr, "pipeline: --imprecise %s needs --block-ns\n", o.imprecise);
-        exit(2);
-    }
-    if (strcmp(o.imprecise, "off") && strcmp(o.reconstruct, "modal")) {
-        fprintf(stderr, "pipeline: --imprecise %s needs --reconstruct modal\n", o.imprecise);
-        exit(2);
-    }
-    if (strcmp(o.trigger, "timer") && strcmp(o.trigger, "irq")) {
-        fprintf(stderr, "pipeline: unknown --trigger '%s'\n", o.trigger);
-        exit(2);
-    }
-    if (!strcmp(o.trigger, "irq") && !o.irq_dev) {
-        fprintf(stderr, "pipeline: --trigger irq needs --irq-dev\n");
-        exit(2);
-    }
+int main(int argc, char **argv) {
+    const struct options options = parse_options(argc, argv);
 
     printf("OBS stage=%s\nOBS tag=%s\nOBS slopes=%ld\nOBS acts=%ld\nOBS frames=%ld\n",
-           o.stage, o.tag, o.slopes, o.acts, o.frames);
+           options.stage, options.tag, options.slopes, options.acts, options.frames);
     fflush(stdout);
 
-    if (!strcmp(o.stage, "sensor")) return stage_sensor(&o);
-    if (!strcmp(o.stage, "compute")) return stage_compute(&o);
-    if (!strcmp(o.stage, "actuator")) return stage_actuator(&o);
-    if (!strcmp(o.stage, "telemetry")) return stage_telemetry(&o);
-    if (!strcmp(o.stage, "detector")) return stage_detector(&o);
-    if (!strcmp(o.stage, "quality")) return stage_quality(&o);
+    if (!strcmp(options.stage, "sensor")) return stage_sensor(&options);
+    if (!strcmp(options.stage, "compute")) return stage_compute(&options);
+    if (!strcmp(options.stage, "actuator")) return stage_actuator(&options);
+    if (!strcmp(options.stage, "telemetry")) return stage_telemetry(&options);
+    if (!strcmp(options.stage, "detector")) return stage_detector(&options);
+    if (!strcmp(options.stage, "quality")) return stage_quality(&options);
     usage();
     return 2;
 }

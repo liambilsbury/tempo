@@ -38,8 +38,7 @@ struct wstat {
     uint64_t per_rundelay_ns[TEMPO_MAX_VCPU];
 };
 
-static void task_sched_ns(const char *pid, struct wstat *w)
-{
+static void task_sched_ns(const char *pid, struct wstat *w) {
     char dirp[320];
     snprintf(dirp, sizeof(dirp), "/proc/%s/task", pid);
     DIR *td = opendir(dirp);
@@ -85,8 +84,7 @@ static void task_sched_ns(const char *pid, struct wstat *w)
     closedir(td);
 }
 
-static int stat_field(const char *after_paren, int want, unsigned long long *out)
-{
+static int stat_field(const char *after_paren, int want, unsigned long long *out) {
     const char *p = after_paren;
     for (int idx = 3; *p; idx++) {
         while (*p == ' ') p++;
@@ -104,8 +102,7 @@ static int stat_field(const char *after_paren, int want, unsigned long long *out
     return 0;
 }
 
-static struct wstat watched_stat(void)
-{
+static struct wstat watched_stat(void) {
     struct wstat best = {0};
     char best_name[NAME_MAX + 1] = "";
     DIR *d = opendir("/proc");
@@ -135,14 +132,14 @@ static struct wstat watched_stat(void)
         char *close_paren = strrchr(buf, ')');
         if (!close_paren)
             continue;
-        unsigned long long ut = 0, st = 0, gt = 0;
-        if (!stat_field(close_paren + 1, 14, &ut) || !stat_field(close_paren + 1, 15, &st))
+        unsigned long long user_ticks = 0, st = 0, guest_ticks = 0;
+        if (!stat_field(close_paren + 1, 14, &user_ticks) || !stat_field(close_paren + 1, 15, &st))
             continue;
-        (void)stat_field(close_paren + 1, 43, &gt);
-        uint64_t v = (ut + st) * (1000000000ull / 100);
+        (void)stat_field(close_paren + 1, 43, &guest_ticks);
+        uint64_t v = (user_ticks + st) * (1000000000ull / 100);
         if (v > best.cpu_ns) {
             best.cpu_ns = v;
-            best.guest_ns = gt * (1000000000ull / 100);
+            best.guest_ns = guest_ticks * (1000000000ull / 100);
             best.pid = atol(e->d_name);
             snprintf(best_name, sizeof(best_name), "%s", e->d_name);
         }
@@ -159,8 +156,7 @@ static int wstat_gone;
 
 static uint64_t now_ns(void);
 
-static void wait_and_watch(uint64_t until, struct wstat before)
-{
+static void wait_and_watch(uint64_t until, struct wstat before) {
     wstat_last = before;
     wstat_last_ns = now_ns();
     while (now_ns() < until) {
@@ -175,8 +171,7 @@ static void wait_and_watch(uint64_t until, struct wstat before)
     }
 }
 
-static void report_window(struct wstat before, uint64_t win_start_ns)
-{
+static void report_window(struct wstat before, uint64_t win_start_ns) {
     struct wstat after = wstat_last;
     uint64_t cpu = after.cpu_ns > before.cpu_ns ? after.cpu_ns - before.cpu_ns : 0;
     uint64_t guest = after.guest_ns > before.guest_ns ? after.guest_ns - before.guest_ns : 0;
@@ -216,15 +211,13 @@ static void report_window(struct wstat before, uint64_t win_start_ns)
 }
 static void *shared_map;
 
-static uint64_t now_ns(void)
-{
+static uint64_t now_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static void make_rt(void)
-{
+static void set_fifo_priority(void) {
     if (!rt_prio)
         return;
     struct sched_param sp = {.sched_priority = rt_prio};
@@ -234,8 +227,7 @@ static void make_rt(void)
     }
 }
 
-static void pin(int cpu)
-{
+static void pin_to_cpu(int cpu) {
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
@@ -245,15 +237,14 @@ static void pin(int cpu)
     }
 }
 
-static void wait_until(uint64_t deadline_ns)
-{
+static void wait_until(uint64_t deadline_ns) {
     struct timespec ts = {.tv_sec = (time_t)(deadline_ns / 1000000000ull),
                           .tv_nsec = (long)(deadline_ns % 1000000000ull)};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
         ;
 }
 
-struct arg {
+struct thread_args {
     int cpu;
     int partner;
     uint64_t until;
@@ -263,10 +254,9 @@ static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake_cond = PTHREAD_COND_INITIALIZER;
 static atomic_long wake_seq;
 
-static void *wake_target(void *v)
-{
-    struct arg *a = v;
-    pin(a->cpu);
+static void *wake_target(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->cpu);
     long seen = 0;
     pthread_mutex_lock(&wake_lock);
     while (atomic_load(&running)) {
@@ -278,10 +268,9 @@ static void *wake_target(void *v)
     return NULL;
 }
 
-static void *wake_source(void *v)
-{
-    struct arg *a = v;
-    pin(a->partner);
+static void *wake_source(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->partner);
     uint64_t period = rate_hz > 0 ? 1000000000ull / (uint64_t)rate_hz : 1000000ull;
     uint64_t next = now_ns() + period;
     while (atomic_load(&running) && now_ns() < a->until) {
@@ -295,10 +284,9 @@ static void *wake_source(void *v)
     return NULL;
 }
 
-static void *tlb_toucher(void *v)
-{
-    struct arg *a = v;
-    pin(a->cpu);
+static void *tlb_toucher(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->cpu);
     volatile char *p = shared_map;
     while (atomic_load(&running) && now_ns() < a->until) {
         for (size_t i = 0; i < map_bytes; i += 4096)
@@ -307,10 +295,9 @@ static void *tlb_toucher(void *v)
     return NULL;
 }
 
-static void *tlb_source(void *v)
-{
-    struct arg *a = v;
-    pin(a->partner);
+static void *tlb_source(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->partner);
     uint64_t period = rate_hz > 0 ? 1000000000ull / (uint64_t)rate_hz : 1000000ull;
     uint64_t next = now_ns() + period;
     while (atomic_load(&running) && now_ns() < a->until) {
@@ -322,10 +309,9 @@ static void *tlb_source(void *v)
     return NULL;
 }
 
-static void *tlbq_toucher(void *v)
-{
-    struct arg *a = v;
-    pin(a->cpu);
+static void *tlbq_toucher(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->cpu);
     volatile char *p = shared_map;
     uint64_t period = rate_hz > 0 ? 1000000000ull / (uint64_t)rate_hz : 1000000ull;
     uint64_t next = now_ns() + period;
@@ -338,10 +324,9 @@ static void *tlbq_toucher(void *v)
     return NULL;
 }
 
-static void *cache_thrash(void *v)
-{
-    struct arg *a = v;
-    pin(a->cpu);
+static void *cache_thrash(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->cpu);
     size_t n = 256u << 20;
     volatile unsigned char *buf = mmap(NULL, n, PROT_READ | PROT_WRITE,
                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -358,32 +343,29 @@ static void *cache_thrash(void *v)
     return NULL;
 }
 
-static uint64_t hog_on_ns(uint64_t slot)
-{
+static uint64_t busy_ns_per_slot(uint64_t slot) {
     return (uint64_t)((double)slot * duty / 100.0);
 }
 
-static void *cpu_load(void *v)
-{
-    struct arg *a = v;
-    pin(a->cpu);
-    make_rt();
+static void *cpu_load(void *v) {
+    struct thread_args *a = v;
+    pin_to_cpu(a->cpu);
+    set_fifo_priority();
     uint64_t slot = (uint64_t)slot_us * 1000ull;
-    uint64_t on = hog_on_ns(slot);
+    uint64_t busy_ns = busy_ns_per_slot(slot);
     while (atomic_load(&running) && now_ns() < a->until) {
         uint64_t now = now_ns();
         uint64_t k = (now - epoch) / slot + 1;
         uint64_t start = epoch + k * slot;
         wait_until(start);
-        uint64_t end = start + on;
+        uint64_t end = start + busy_ns;
         while (now_ns() < end && atomic_load(&running))
             __asm__ __volatile__("" ::: "memory");
     }
     return NULL;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     const char *mode = NULL;
     char *cpus = NULL;
     long duration = 30;
@@ -441,7 +423,7 @@ int main(int argc, char **argv)
            "slot_us=%ld\n",
            mode, cpus_shown, partner, duration, rate_hz, duty, rt_prio, slot_us);
     if (!strcmp(mode, "cpu-load"))
-        printf("INJECT hog_on_ns=%llu\n", (unsigned long long)hog_on_ns((uint64_t)slot_us * 1000ull));
+        printf("INJECT busy_ns_per_slot=%llu\n", (unsigned long long)busy_ns_per_slot((uint64_t)slot_us * 1000ull));
     printf("INJECT start_ns=%llu\n", (unsigned long long)now_ns());
     fflush(stdout);
 
@@ -466,7 +448,7 @@ int main(int argc, char **argv)
     }
 
     pthread_t th[130];
-    struct arg args[130];
+    struct thread_args args[130];
     int nt = 0;
 
     if (!strcmp(mode, "cache")) {
@@ -477,7 +459,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < n; i++) if (target[i] == c) used = 1;
             if (used)
                 continue;
-            args[nt] = (struct arg){.cpu = c, .partner = partner, .until = until};
+            args[nt] = (struct thread_args){.cpu = c, .partner = partner, .until = until};
             pthread_create(&th[nt], NULL, cache_thrash, &args[nt]);
             nt++;
             placed++;
@@ -489,7 +471,7 @@ int main(int argc, char **argv)
         printf("INJECT cache_threads=%d\n", placed);
     } else {
         for (int i = 0; i < n; i++) {
-            args[nt] = (struct arg){.cpu = target[i], .partner = partner, .until = until};
+            args[nt] = (struct thread_args){.cpu = target[i], .partner = partner, .until = until};
             if (!strcmp(mode, "wake")) pthread_create(&th[nt], NULL, wake_target, &args[nt]);
             else if (!strcmp(mode, "tlb")) pthread_create(&th[nt], NULL, tlb_toucher, &args[nt]);
             else if (!strcmp(mode, "tlbq")) pthread_create(&th[nt], NULL, tlbq_toucher, &args[nt]);
@@ -498,7 +480,7 @@ int main(int argc, char **argv)
             nt++;
         }
         if (!strcmp(mode, "wake") || is_tlb) {
-            args[nt] = (struct arg){.cpu = partner, .partner = partner, .until = until};
+            args[nt] = (struct thread_args){.cpu = partner, .partner = partner, .until = until};
             pthread_create(&th[nt], NULL,
                            !strcmp(mode, "wake") ? wake_source : tlb_source, &args[nt]);
             nt++;

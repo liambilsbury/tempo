@@ -24,8 +24,7 @@ struct steal_counter {
     int      cpu;
 };
 
-static inline long steal_counter_offset(int cpu)
-{
+static inline long steal_counter_offset(int cpu) {
     FILE *f = fopen("/proc/tempo_steal", "r");
     if (!f)
         return -1;
@@ -43,8 +42,7 @@ static inline long steal_counter_offset(int cpu)
     return off;
 }
 
-static inline int steal_counter_open(struct steal_counter *s, int cpu)
-{
+static inline int steal_counter_open(struct steal_counter *s, int cpu) {
     memset(s, 0, sizeof(*s));
     s->page = sysconf(_SC_PAGESIZE);
     long off = steal_counter_offset(cpu);
@@ -64,8 +62,7 @@ static inline int steal_counter_open(struct steal_counter *s, int cpu)
     return 0;
 }
 
-static inline uint64_t steal_counter_read(const struct steal_counter *s)
-{
+static inline uint64_t steal_counter_read(const struct steal_counter *s) {
     uint32_t v1, v2;
     uint64_t steal;
     do {
@@ -78,8 +75,7 @@ static inline uint64_t steal_counter_read(const struct steal_counter *s)
     return steal;
 }
 
-static inline void steal_counter_close(struct steal_counter *s)
-{
+static inline void steal_counter_close(struct steal_counter *s) {
     if (s->map)
         munmap(s->map, (size_t)s->page);
     s->map = NULL;

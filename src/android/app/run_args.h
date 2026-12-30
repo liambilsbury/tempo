@@ -2,8 +2,7 @@
 #define TEMPO_RUN_ARGS_H
 #include <string.h>
 
-static int run_args_split(char *text, char **lines, int max_lines)
-{
+static int run_args_split(char *text, char **lines, int max_lines) {
     int n = 0;
     char *p = text;
     while (*p) {
@@ -22,8 +21,7 @@ static int run_args_split(char *text, char **lines, int max_lines)
     return n;
 }
 
-static int run_args_argv(char *line, char **argv, int max_args, const char **stage)
-{
+static int run_args_argv(char *line, char **argv, int max_args, const char **stage) {
     int argc = 1;
     const char *found = NULL;
     char *p = line;
@@ -50,8 +48,7 @@ static int run_args_argv(char *line, char **argv, int max_args, const char **sta
     return argc;
 }
 
-static int run_headroom_args(const char *text, int *interval_ms, int *window_ms, int *spin_ms)
-{
+static int run_headroom_args(const char *text, int *interval_ms, int *window_ms, int *spin_ms) {
     int interval = -1, window = -1, spin = -1;
     const char *p = text;
     while (*p) {

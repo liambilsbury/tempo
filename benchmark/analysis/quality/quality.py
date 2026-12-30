@@ -231,7 +231,7 @@ def main():
         topo = lib.host_topology()
         if topo["topology"] not in lib.PUBLISHED_TOPOLOGIES:
             raise SystemExit(f"quality: topology {topo['topology']} ({topo['why']}), no freeze")
-        FROZEN.parent.mkdir(exist_ok=True)
+        FROZEN.parent.mkdir(parents=True, exist_ok=True)
         FROZEN.write_text(json.dumps(table, indent=2) + "\n")
         print(f"froze {FROZEN.relative_to(ROOT)}")
     return 0

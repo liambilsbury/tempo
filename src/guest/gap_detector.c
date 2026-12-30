@@ -9,15 +9,13 @@
 
 #include "steal_read.h"
 
-static uint64_t now_ns(void)
-{
+static uint64_t now_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static uint64_t tick_steal_total(void)
-{
+static uint64_t tick_steal_total(void) {
     FILE *f = fopen("/proc/stat", "r");
     if (!f)
         return 0;
@@ -32,8 +30,7 @@ static uint64_t tick_steal_total(void)
     return out * 10000000ull;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     int cpu = 1;
     long duration = 20, threshold = 2000;
 

@@ -9,23 +9,20 @@
 #include <time.h>
 #include <unistd.h>
 
-static uint64_t now_ns(void)
-{
+static uint64_t now_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static void wait_until(uint64_t deadline_ns)
-{
+static void wait_until(uint64_t deadline_ns) {
     struct timespec ts = {.tv_sec = (time_t)(deadline_ns / 1000000000ull),
                           .tv_nsec = (long)(deadline_ns % 1000000000ull)};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
         ;
 }
 
-static int connect_sock(const char *path)
-{
+static int connect_sock(const char *path) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) { perror("irq_trigger: socket"); exit(2); }
     struct sockaddr_un a = {.sun_family = AF_UNIX};
@@ -44,8 +41,7 @@ static int connect_sock(const char *path)
     exit(2);
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     const char *sock_path = NULL;
     long period_ns = 1000000, duration_s = 30, start_delay_s = 0;
 

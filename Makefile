@@ -7,6 +7,8 @@ CPPFLAGS := -I$(IMAGESTREAMIO) -I$(IMAGESTREAMIO)/build -Isrc/pipeline
 LDFLAGS := -Wl,-rpath,$(abspath $(IMAGESTREAMIO)/build)
 LDLIBS  := -L$(IMAGESTREAMIO)/build -lImageStreamIO -lpthread -lrt -lm
 
+PIPELINE_HEADERS := $(wildcard src/pipeline/*.h)
+
 BIN := build/pipeline build/inject build/irq_trigger
 
 .PHONY: all clean dependencies lint help android android-app rhizo-vm-cpu-load
@@ -27,7 +29,7 @@ lint:
 $(IMAGESTREAMIO_LIB):
 	bash tools/fetch/dependencies.sh
 
-build/pipeline: src/pipeline/pipeline.c src/pipeline/frame.h src/pipeline/reconstruct.h src/pipeline/reserve.h $(IMAGESTREAMIO_LIB) | build
+build/pipeline: src/pipeline/pipeline.c $(PIPELINE_HEADERS) $(IMAGESTREAMIO_LIB) | build
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ src/pipeline/pipeline.c $(LDFLAGS) $(LDLIBS)
 
 build/inject: src/host/inject.c | build
@@ -54,7 +56,7 @@ android: build/android/pipeline
 android-app: build/android/tempo-loop.apk
 rhizo-vm-cpu-load: build/rhizo_vm/cpu_load
 
-build/android/pipeline: src/android/pipeline.c src/android/args.h src/pipeline/pipeline.c src/pipeline/frame.h src/pipeline/reconstruct.h src/pipeline/reserve.h $(IMAGESTREAMIO_LIB)
+build/android/pipeline: src/android/pipeline.c src/android/args.h src/pipeline/pipeline.c $(PIPELINE_HEADERS) $(IMAGESTREAMIO_LIB)
 	@test -x "$(ACLANG)" || { echo "android: no $(ACLANG)" >&2; exit 1; }
 	mkdir -p $(@D)
 	$(ACLANG) $(ACFLAGS) $(CPPFLAGS) -o $@ src/android/pipeline.c $(IMAGESTREAMIO)/ImageStreamIO.c -landroid -lm

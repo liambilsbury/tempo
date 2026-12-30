@@ -28,6 +28,8 @@ Tempo can run the loop as an [Android app](src/android/app/) on a VM booted with
 
 Steal time matched vCPU run_delay (median ratio 1.00). However, run_delay accounted for a median of 60% of the guest runtime lost to the hypervisor, leaving about 40% unaccounted for.
 
+In TLB (q), the target cores read the shared pages at a fixed rate instead of continuously.
+
 <img src="figures/imprecise-computation.png" width="640" alt="Deadline misses and control accuracy per round, 100% and the imprecise-computation scheduler">
 
 **Figure 2.** Deadline misses and control accuracy in a nested KVM guest under CPU load.
@@ -35,7 +37,7 @@ Steal time matched vCPU run_delay (median ratio 1.00). However, run_delay accoun
 - (a) Deadline miss ratio per round, at full precision (100%) and with the scheduler.
 - (b) Relative command error per round.
 
-The scheduler uses imprecise computation and relies on the execution time of the loop instead of steal time. With a fixed margin of T/10, it reduced deadline misses by about a factor of 4.5 (16 of 16 rounds, p = 3.1e-05), at a small cost in control accuracy (median relative command error 0.0071).
+With a fixed margin of T/10, the scheduler reduced deadline misses by about a factor of 4.5 (16 of 16 rounds, p = 3.1e-05), at a small cost in control accuracy (median relative command error 0.0071).
 
 Figures 1 and 2 were measured on an Intel Core i9-13950HX with the `steal-gap` and `imprecise-computation` batches of [nested.sh](benchmark/batches/nested.sh).
 
@@ -56,11 +58,12 @@ The CPU load had a duty cycle of 44% (10% at L2).
 |---|---|---|
 | Deadline misses, measured margin / 100% | 0 (6/6, p = 0.031) | 0.05 (6/6, p = 0.031) |
 | Deadline misses, fixed margin / 100% | 0 (6/6, p = 0.031) | 0.92 (6/6, p = 0.031) |
-| p99.9, PREEMPT_RT / non-RT guest kernel (100%, 44%) | 1.04 (1/6, p = 0.22) | n/a |
 
-"6/6" means the ratio was below 1 in 6 of 6 rounds.
+100% and 12.5% are fixed workloads, as a fraction of the full computation. "6/6" means the ratio was below 1 in 6 of 6 rounds.
 
-Figure 4 tests the scheduler on a different machine from Figure 2, with the fixed margin and with a margin learned from earlier frames. At L2 with a 30% duty cycle, the fixed margin only reduced deadline misses to 0.92 of the baseline, while the learned margin reduced them to 0.05.
+Figure 4 tests the scheduler on a different machine from Figure 2, with the fixed margin and with a margin measured from earlier frames. At L2 with a 30% duty cycle, the fixed margin only reduced deadline misses to 0.92 of the baseline, while the measured margin reduced them to 0.05.
+
+At L1 with a 44% duty cycle, p99.9 latency with the PREEMPT_RT guest kernel was a median of 1.04 times that with the non-RT kernel (lower in 1 of 6 rounds, p = 0.22).
 
 Figures 3 and 4 were measured on an AMD Ryzen 9 9950X with L0 kernel `7.3.3-1-cachyos`.
 <!-- results-section end -->
@@ -80,7 +83,7 @@ make android-app NDK=... SDK=...  # -> build/android/tempo-loop.apk
 
 ```bash
 benchmark/run/experiment.sh --label control --inject none --pin 8,9,10,11  # -> results/experiments/control/
-python3 benchmark/run/paired.py --condition control:none --condition hog80:cpu-load:80 --out rounds.json  # -> rounds.json
+python3 benchmark/run/paired.py --condition control:none --condition cpu80:cpu-load:80 --out rounds.json  # -> rounds.json
 ```
 
 ## References
